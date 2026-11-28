@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from '
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { run } from './core.mjs';
+import { isWriter, writerSet } from './identity.mjs';
 import { parseUsageLine, transcriptUsage } from './usage.mjs';
 
 // Every session drive starts for a PR leaves one PR comment (role, model, effort, duration, usage, outcome) linking its redacted
@@ -110,11 +111,11 @@ const clip = text => {
 
 // ---- the per-session records kept in the PR's comments
 
-export function parseSessionLogs(comments = [], author) {
+export function parseSessionLogs(comments = [], writers) {
+  const trusted = writerSet(writers);
   const records = [];
   for (const comment of comments) {
-    const login = (comment.user?.login ?? comment.author?.login)?.toLowerCase();
-    if (author && login !== author.toLowerCase()) continue;
+    if (!isWriter(trusted, comment.user?.login ?? comment.author?.login)) continue;
     let record;
     try { record = JSON.parse(marker.exec(comment.body || '')?.[1]); } catch { record = null; }
     if (record && typeof record.id === 'string') records.push({ ...record, commentId: comment.id });
@@ -122,8 +123,8 @@ export function parseSessionLogs(comments = [], author) {
   return records;
 }
 // The usage rows these records carry, keyed `session-<id>`: `status` totals them by role and model beside the usage comment's.
-export function sessionLogEntries(comments, author) {
-  return parseSessionLogs(comments, author).filter(record => !record.missing).map(record => ({
+export function sessionLogEntries(comments, writers) {
+  return parseSessionLogs(comments, writers).filter(record => !record.missing).map(record => ({
     role: record.role, host: record.host || 'unreported', model: record.model || 'unreported', effort: record.effort || 'unreported',
     input: record.input ?? null, output: record.output ?? null, cacheRead: record.cacheRead ?? null, cacheWrite: record.cacheWrite ?? null, cost: record.cost ?? null, key: `session-${record.id}`,
   }));

@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deliveryWriters, roleLogins, writer, writerSet } from '../../plugins/common/workflow/scripts/lib/identity.mjs';
+import { boardStatusNames } from '../../plugins/common/workflow/scripts/lib/board.mjs';
+import { safetyFindings } from '../../plugins/common/workflow/scripts/safety.mjs';
+
+const lanes = { repo: 'acme/app', owner: 'Owner', implementer: 'Builder', reviewer: 'reviewer' };
+
+test('the Mac adapter resolves the implementer account and its trusted marker authors', () => {
+  const mac = writer(lanes);
+  assert.equal(mac.login, 'Builder');
+  assert.equal(mac.adapter, 'mac');
+  assert.equal(mac.credentialLogin, 'Builder');
+  assert.deepEqual([...deliveryWriters(lanes)], ['builder']);
+});
+
+test('the owner-bootstrap adapter borrows the configured owner credential and keeps the implementer login', () => {
+  const bootstrap = writer(lanes, { ownerBootstrap: true });
+  assert.equal(bootstrap.adapter, 'owner-bootstrap');
+  assert.equal(bootstrap.credentialLogin, 'Owner');
+  assert.equal(bootstrap.login, 'Builder');
+});
+
+test('the writer rejects an actor other than the configured implementer', () => {
+  assert.doesNotThrow(() => writer(lanes).assertAuthenticated('builder'));
+  assert.throws(() => writer(lanes).assertAuthenticated('reviewer'), /Authenticated as reviewer; workflow writes require Builder/);
+  assert.throws(() => writer({}).assertAuthenticated(undefined), /Authenticated as unknown; workflow writes require a configured implementer/);
+});
+
+test('the three role logins come from one place', () => {
+  assert.deepEqual(roleLogins(lanes), { owner: 'Owner', implementer: 'Builder', reviewer: 'reviewer' });
+});
+
+test('writer sets accept one login or a set, case-insensitively, and no writers means no filter', () => {
+  assert.deepEqual([...writerSet('Bot')], ['bot']);
+  assert.deepEqual([...writerSet(new Set(['A', 'b']))], ['a', 'b']);
+  assert.equal(writerSet(undefined), null);
+  assert.equal(writerSet(new Set()), null);
+});
+
+test('the board names its Status columns in one exported list', () => {
+  assert.deepEqual(boardStatusNames, { BACKLOG: 'Backlog', TODO: 'Todo', PROGRESS: 'In progress', BLOCKED: 'Blocked', REVIEW: 'Review', DONE: 'Done' });
+});
+
+const goodFacts = () => ({
+  base: 'main',
+  settings: { allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false, allow_auto_merge: true, delete_branch_on_merge: true },
+  actions: { default_workflow_permissions: 'read', can_approve_pull_request_reviews: false },
+  tags: true,
+  ownerRole: 'admin',
+  roles: { builder: 'write', reviewer: 'write' },
+  rulesets: [],
+  policy: { reviews: [1, true, true, true], checks: ['verify'], strictChecks: ['verify'], linearHistory: true, conversationResolution: true, forcePushesBlocked: true, deletionsBlocked: true, enforceAdmins: false },
+  secrets: 0,
+  environments: [],
+  codeownerErrors: { errors: [] },
+  codeowners: '* @reviewer\n/.github/ @owner\n',
+});
+const cfg = { repo: 'acme/app', owner: 'owner', implementer: 'builder', reviewer: 'reviewer', requiredChecks: ['verify'] };
+
+test('safetyFindings reports every check as name, actual, expected, ok and a fix', () => {
+  const findings = safetyFindings(goodFacts(), cfg);
+  assert.ok(findings.length > 10);
+  assert.ok(findings.every(finding => finding.ok === true));
+  const builder = findings.find(finding => finding.name === 'builder role');
+  assert.deepEqual({ ...builder, fix: typeof builder.fix }, { name: 'builder role', actual: 'write', expected: 'write', ok: true, fix: 'string' });
+});
+
+test('safetyFindings flags drift with the observed and wanted values', () => {
+  const facts = goodFacts();
+  facts.policy.strictChecks = [];
+  facts.roles.builder = 'none';
+  facts.secrets = 2;
+  const bad = safetyFindings(facts, cfg).filter(finding => !finding.ok);
+  assert.deepEqual(bad.map(finding => [finding.name, finding.actual, finding.expected]), [
+    ['builder role', 'none', 'write'],
+    ['main up-to-date status checks', '', 'verify'],
+    ['repository secrets', '2', '0'],
+  ]);
+});
+
+test('no workflow script reads the implementer login outside the identity module', () => {
+  const root = fileURLToPath(new URL('../../plugins/common/workflow/scripts/', import.meta.url));
+  const files = readdirSync(root, { recursive: true }).filter(name => name.endsWith('.mjs') && name !== join('lib', 'identity.mjs'));
+  const readers = files.filter(name => /\b(?:lanes|cfg|config\(\)\.lanes)\??\.implementer\b/.test(readFileSync(join(root, name), 'utf8')));
+  assert.deepEqual(readers, []);
+});

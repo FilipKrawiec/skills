@@ -1,4 +1,5 @@
 import { config, gh, git, parseRepo } from './core.mjs';
+import { writer } from './identity.mjs';
 
 const login = value => typeof value === 'string' && /^[A-Za-z0-9-]+$/.test(value);
 // Accepts raw JSON, the first fence tagged json, else the first untagged fence, after an optional leading HTML comment marker; prose around the fence is ignored.
@@ -17,7 +18,7 @@ export function resolveNativeEpicEvidence({ repo, issue }, adapters = {}) {
   const trustedConfig = adapters.trustedConfig || (() => { git('fetch', '--quiet', 'origin'); return config().lanes; });
   const comments = adapters.comments || ((repository, number) => gh(['api', '--paginate', '--slurp', `repos/${repository}/issues/${number}/comments?per_page=100`]).flat());
   const cfg = trustedConfig();
-  if (!cfg || cfg.repo?.toLowerCase() !== repo.toLowerCase() || !login(cfg.reviewer) || !login(cfg.implementer) || cfg.reviewer.toLowerCase() === cfg.implementer.toLowerCase()) throw new Error('Missing or non-independent trusted identities');
+  if (!cfg || cfg.repo?.toLowerCase() !== repo.toLowerCase() || !login(cfg.reviewer) || !login(writer(cfg).login) || cfg.reviewer.toLowerCase() === writer(cfg).login.toLowerCase()) throw new Error('Missing or non-independent trusted identities');
   const list = comments(repo, issue);
   if (!Array.isArray(list)) throw new Error('Epic review comments unavailable');
   const byReviewer = list.filter(item => item?.user?.login?.toLowerCase() === cfg.reviewer.toLowerCase());

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { roleLogins, writer } from './identity.mjs';
 import { budgetFile, gate, isGraphql, isGraphqlRead, parseSecondaryLimit, retrySecondary, settleCost, tokenKey } from './quota.mjs';
 
 export const heldWorkflowLocks = new Set();
@@ -228,15 +229,15 @@ export function flags(args, allowed) {
   return result;
 }
 export function requireImplementer(cfg) {
-  const actor = gh(['api', 'user']).login;
-  if (!cfg.implementer || actor?.toLowerCase() !== cfg.implementer.toLowerCase()) throw new Error(`Authenticated as ${actor || 'unknown'}; workflow writes require ${cfg.implementer || 'a configured implementer'}`);
+  writer(cfg).assertAuthenticated(gh(['api', 'user']).login);
 }
 // The trusted roles with the CLI defaults, after a fetch, for commands that write to GitHub.
 export function writerConfig() {
   git('fetch', '--quiet', 'origin');
   const { lanes } = config();
-  if (!lanes.repo || !lanes.implementer || !lanes.reviewer) throw new Error('Configure identities.implementer and identities.reviewer; repo comes from Git and Owner from CODEOWNERS');
-  assertDistinctPushRoles({ owner: lanes.owner, implementer: lanes.implementer, reviewer: lanes.reviewer });
+  const roles = roleLogins(lanes);
+  if (!lanes.repo || !roles.implementer || !roles.reviewer) throw new Error('Configure identities.implementer and identities.reviewer; repo comes from Git and Owner from CODEOWNERS');
+  assertDistinctPushRoles(roles);
   for (const [key, value] of Object.entries(workflowDefaults.cli)) lanes[key] ??= value;
   return lanes;
 }

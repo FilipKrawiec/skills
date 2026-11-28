@@ -18,6 +18,7 @@ import { prState } from './state.mjs';
 import { BASE_RED_MARKER, closeFormsMessage, completedCloseAllowed } from './issues.mjs';
 import { baselineFollowUp, baselineRefs, createdIssueNumber, isBaselinePath, retagBaseline } from './baselines.mjs';
 import { architectureNote, exportedSymbols, reviewPacket } from './packet.mjs';
+import { deliveryWriters, isWriter, roleLogins, writer, writerSet } from './identity.mjs';
 import { parseUsageLine, recordUsage, usageEntry } from './usage.mjs';
 import { collectOrchestrator, collectSession, sessionUsage } from './session-log.mjs';
 import { installedPlugins, isOlder, pluginRoot, pluginVersion, versionNotice } from './plugin.mjs';
@@ -139,9 +140,10 @@ export function assessmentComment(record) {
   const raised = floor && assessed !== risk ? ` The assessor said ${assessed}; the issue's owner-set \`risk:${floor}\` is the floor.` : '';
   return `<!-- workflow:risk ${meta.replace(/-->/g, '--\\u003e')} -->\n**Risk ${risk}**${head ? ` at ${head.slice(0, 7)}` : ''}: ${reason || 'no reason given'}.${raised}\n`;
 }
-// The newest assessment among the comments, counting only those `author` (drive's identity) wrote; null when none.
-export function latestAssessment(comments, author) {
-  const own = comment => !author || (comment.user?.login ?? comment.author?.login)?.toLowerCase() === author.toLowerCase();
+// The newest assessment among the comments, counting only those one of `writers` (a login or a set: drive's delivery writers) wrote; null when none.
+export function latestAssessment(comments, writers) {
+  const trusted = writerSet(writers);
+  const own = comment => isWriter(trusted, comment.user?.login ?? comment.author?.login);
   for (const comment of [...comments].reverse()) {
     const match = own(comment) && assessmentMarker.exec(comment.body || '');
     if (!match) continue;
@@ -932,7 +934,7 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
       };
     },
     // Drive posts as the implementer identity, so only its comments count as assessments.
-    assessment: (issue, pr) => latestAssessment(gh(['api', '--paginate', '--slurp', `repos/${repo}/issues/${pr ? pr.number : issue.number}/comments?per_page=100`]).flat(), lanes.implementer),
+    assessment: (issue, pr) => latestAssessment(gh(['api', '--paginate', '--slurp', `repos/${repo}/issues/${pr ? pr.number : issue.number}/comments?per_page=100`]).flat(), deliveryWriters(lanes)),
     noteTakeover: (number, held, now) => {
       if (!number) return;
       const body = join(workflowScratch(), `drive-${number}-takeover.md`);
@@ -951,7 +953,8 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
     start: (issue, prBranch) => {
       try { ensureWorkflowLabels(repo); } catch { /* labels may already exist */ }
       // The issue's risk label stays as the owner set it: it is the floor, never drive's estimate.
-      run('gh', ['issue', 'edit', String(issue.number), '--repo', repo, '--add-label', 'state:started', ...(lanes.implementer ? ['--add-assignee', lanes.implementer] : [])]);
+      const assignee = writer(lanes).login;
+      run('gh', ['issue', 'edit', String(issue.number), '--repo', repo, '--add-label', 'state:started', ...(assignee ? ['--add-assignee', assignee] : [])]);
       const root = trees()[0].path; const branch = prBranch || slugBranch(issue); const path = join(root, '.worktrees', branch);
       git('fetch', '--quiet', 'origin');
       // A worktree already on an `N-` branch (one `pair` built with the owner) is delivered as it is, never duplicated.
@@ -1003,10 +1006,10 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
       // The host returns a subagent's answer without usage: complete the row from its transcript, priced by delivery.rates.
       const parsed = sessionUsage(parseUsageLine(hb.usage), sessionId, { rates: lanes.delivery?.rates });
       const key = sessionId ? `session-${sessionId}` : createHash('sha1').update([pr.number, pr.headRefOid, role, hb.status, hb.usage, hb.note, hb.commit].join('\0')).digest('hex').slice(0, 12);
-      recordUsage({ repo, pr: pr.number, author: lanes.implementer, entry: usageEntry({ role, host: parsed?.host, model: parsed?.model, effort: parsed?.effort, plugin: parsed?.plugin, usage: parsed?.usage, key }) }, { gh });
-      if (sessionId) collectSession({ repo, pr: pr.number, author: lanes.implementer, session: { id: sessionId, role, status: hb.status || hb.risk, usage: hb.usage } });
+      recordUsage({ repo, pr: pr.number, author: deliveryWriters(lanes), entry: usageEntry({ role, host: parsed?.host, model: parsed?.model, effort: parsed?.effort, plugin: parsed?.plugin, usage: parsed?.usage, key }) }, { gh });
+      if (sessionId) collectSession({ repo, pr: pr.number, author: deliveryWriters(lanes), session: { id: sessionId, role, status: hb.status || hb.risk, usage: hb.usage } });
     },
-    orchestratorLog: (n, outcome) => collectOrchestrator({ repo, number: n, findPr: number => io.pr(number), author: lanes.implementer, outcome }),
+    orchestratorLog: (n, outcome) => collectOrchestrator({ repo, number: n, findPr: number => io.pr(number), author: deliveryWriters(lanes), outcome }),
     packetFacts(context) { return gatherPacketFacts({ repo, lanes, gh, threads: pr => this.reviewThreads(pr), ...context }); },
     reviewSession: (pr, tree) => {
       const root = tree?.path || git('rev-parse', '--show-toplevel');
@@ -1586,7 +1589,7 @@ function driveTarget(io, n, lanes, handBack = {}) {
 // An item with an unmet or dropped dependency never qualifies; `depsOf` reads them lazily, in that order.
 // An issue from an account other than the trusted role logins (or with no readable author) qualifies only when `approved(issue)` says the
 // owner labeled it `owner:approved`; a public repo takes issues from anyone.
-export const trustedLogins = lanes => [lanes.owner, lanes.implementer, lanes.reviewer].filter(Boolean).map(login => login.toLowerCase());
+export const trustedLogins = lanes => { const { owner, implementer, reviewer } = roleLogins(lanes); return [owner, implementer, reviewer].filter(Boolean).map(login => login.toLowerCase()); };
 export const untrustedAuthor = (issue, trusted) => !!trusted && !trusted.includes(String(issue.author?.login ?? '').toLowerCase());
 // The newest `owner:approved` label event in the timeline must be a `labeled` one by the owner login.
 // A body edited after that label (`editedAt`, GraphQL `lastEditedAt`; null when never edited) withdraws it; an unreadable time fails closed.

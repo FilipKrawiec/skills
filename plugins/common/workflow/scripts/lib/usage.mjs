@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { jsonCommand, run } from './core.mjs';
+import { isWriter, writerSet } from './identity.mjs';
 
 // Session usage: parsed from a host's machine-readable output, kept as entries in one PR comment, summed by role and model.
 // Nothing here may fail a delivery: a parse failure or a missing field reads as "unreported".
@@ -147,11 +148,11 @@ export function parseUsageComment(body) {
   const parsed = match ? parseJson(match[1]) : undefined;
   return Array.isArray(parsed?.entries) ? parsed.entries.filter(entry => entry && typeof entry.role === 'string') : null;
 }
-// The newest usage comment `author` wrote; `author` is drive's identity, so a stranger's marker is never counted.
-export function findUsageComment(comments = [], author) {
+// The newest usage comment one of `writers` wrote (a login or a set of them: drive's delivery writers), so a stranger's marker is never counted.
+export function findUsageComment(comments = [], writers) {
+  const trusted = writerSet(writers);
   for (const comment of [...comments].reverse()) {
-    const login = (comment.user?.login ?? comment.author?.login)?.toLowerCase();
-    if (author && login !== author.toLowerCase()) continue;
+    if (!isWriter(trusted, comment.user?.login ?? comment.author?.login)) continue;
     const entries = parseUsageComment(comment.body);
     if (entries) return { id: comment.id, entries };
   }

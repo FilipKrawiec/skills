@@ -18,19 +18,8 @@ import {
   run,
 } from './core.mjs';
 import { readWorkspaceText } from './issues.mjs';
+import { writer } from './identity.mjs';
 
-// Commits carry the implementer's GitHub identity, never the machine's Git user, so the owner can approve them.
-function implementerCommitIdentity(root) {
-  const login = config().lanes.implementer;
-  if (typeof login !== 'string' || !/^[A-Za-z0-9-]+$/.test(login)) throw new Error('Configure identities.implementer before committing');
-  const env = cleanEnvironment();
-  const token = run('gh', ['auth', 'token', '--hostname', 'github.com', '--user', login], { cwd: root, env });
-  if (!token || /\s/.test(token)) throw new Error('No usable implementer credential');
-  const id = jsonCommand('gh', ['api', '--hostname', 'github.com', `users/${login}`], { cwd: root, env: { ...env, GH_TOKEN: token } }).id;
-  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Cannot resolve the implementer GitHub account');
-  const email = `${id}+${login}@users.noreply.github.com`;
-  return { GIT_AUTHOR_NAME: login, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: login, GIT_COMMITTER_EMAIL: email };
-}
 export function commit(args) {
   if (args[0] !== '--message' || !(args.length === 2 || (args.length >= 4 && args[2] === '--'))) throw new Error('Usage: commit --message MESSAGE [-- PATH...]');
   const message = args[1];
@@ -43,7 +32,7 @@ export function commit(args) {
   if (realpathSync(process.cwd()) !== realpathSync(root)) throw new Error('Run commit from the repository root');
   const merging = spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: root, env: cleanEnvironment() }).status === 0;
   if (!merging && !paths.length) throw new Error('Usage: commit --message MESSAGE [-- PATH...]; paths are optional only while a merge is in progress');
-  const env = { ...cleanEnvironment(), ...implementerCommitIdentity(root) };
+  const env = { ...cleanEnvironment(), ...writer(config().lanes).commitEnv(root) };
   // A merge commit records the whole merged index; the listed paths are the resolved conflicts.
   // Staged changes the listed paths cover (an implementer's `git rm`) commit with them; any other staged path is refused.
   const staged = spawnSync('git', ['diff', '--cached', '--name-only', '-z', '--'], { cwd: root, env, encoding: 'utf8' });
@@ -89,9 +78,10 @@ export async function push(args) {
   const { root, lanes, baseRef, configSource } = config(true, true, ownerBootstrap);
   if ((configSource === 'branch bootstrap') !== ownerBootstrap) throw new Error('A first-config push requires --owner-bootstrap; that mode selects the configured owner credential and verifies repository admin permission');
   requireLinkedWorktree();
-  if (!lanes.repo || !lanes.implementer || !lanes.reviewer) throw new Error('Configure identities.implementer and identities.reviewer; repo comes from origin and Owner from identities.owner');
+  const identity = writer(lanes, { ownerBootstrap });
+  if (!lanes.repo || !identity.login || !lanes.reviewer) throw new Error('Configure identities.implementer and identities.reviewer; repo comes from origin and Owner from identities.owner');
   const repo = parseRepo(lanes.repo);
-  const user = lanes.implementer;
+  const user = identity.login;
   const reviewer = lanes.reviewer;
   const owner = lanes.owner;
   assertDistinctPushRoles({ owner, implementer: user, reviewer });
@@ -117,12 +107,7 @@ export async function push(args) {
     const prefix = entry.slice(separator + 1);
     if (prefix && destination.startsWith(prefix)) throw new Error('Git URL rewrite may change the verified push');
   }
-  const env = cleanEnvironment();
-  const token = run('gh', ['auth', 'token', '--hostname', 'github.com', '--user', ownerBootstrap ? owner : user], { cwd: root, env });
-  if (!token || /\s/.test(token)) throw new Error(`No usable ${ownerBootstrap ? 'configured owner' : 'implementer'} credential`);
-  const actor = jsonCommand('gh', ['api', '--hostname', 'github.com', 'user'], { cwd: root, env: { ...env, GH_TOKEN: token } }).login;
-  const expectedActor = ownerBootstrap ? owner : user;
-  if (typeof actor !== 'string' || actor.toLowerCase() !== expectedActor.toLowerCase() || (!ownerBootstrap && actor.toLowerCase() === reviewer.toLowerCase())) throw new Error(`Authenticated actor does not match the authorized ${ownerBootstrap ? 'owner' : 'implementer'}`);
+  const { token, actor, env } = identity.pushCredential(root);
   const metadataEnv = { ...env, GH_TOKEN: token };
   const metadata = jsonCommand('gh', ['api', '--hostname', 'github.com', `repos/${repo}`], { cwd: root, env: metadataEnv });
   if (owner == null) {
@@ -130,10 +115,7 @@ export async function push(args) {
     owner = metadata.owner.login;
   }
   assertDistinctPushRoles({ owner, implementer: user, reviewer });
-  if (ownerBootstrap) {
-    const permission = jsonCommand('gh', ['api', '--hostname', 'github.com', `repos/${repo}/collaborators/${encodeURIComponent(actor)}/permission`], { cwd: root, env: metadataEnv }).role_name;
-    if (permission !== 'admin') throw new Error('Owner bootstrap requires an authenticated repository admin');
-  }
+  identity.assertAuthority(root, repo, actor, metadataEnv);
   if (user.toLowerCase() === owner.toLowerCase()) throw new Error('Implementer cannot be the owner');
   if (metadata.default_branch !== defaultBranch) throw new Error('Fetched origin/HEAD does not match GitHub default branch; refresh origin');
   const remoteBase = jsonCommand('gh', ['api', '--hostname', 'github.com', `repos/${repo}/branches/${encodeURIComponent(defaultBranch)}`], { cwd: root, env: metadataEnv });
