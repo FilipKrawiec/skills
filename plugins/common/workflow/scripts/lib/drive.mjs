@@ -125,7 +125,7 @@ export const designNoteMarker = '<!-- workflow:design-note -->';
 const designVerdict = /<!-- workflow:design-gate verdict=(approved|changes) -->/;
 // `comments` are the epic's comments oldest first as {author, body}. The newest note decides; only the Reviewer's verdict after it counts.
 export function designState(comments, reviewer, trusted) {
-  const at = comments.findLastIndex(comment => (comment.body || '').includes(designNoteMarker) && (!trusted || trusted.includes((comment.author || '').toLowerCase())));
+  const at = comments.findLastIndex(comment => (comment.body || '').trimStart().startsWith(designNoteMarker) && (!trusted || trusted.includes((comment.author || '').toLowerCase())));
   if (at < 0) return 'none';
   const ruling = comments.slice(at + 1).findLast(comment => (!reviewer || comment.author?.toLowerCase() === reviewer.toLowerCase()) && designVerdict.test(comment.body || ''));
   return ruling ? (designVerdict.exec(ruling.body)[1] === 'approved' ? 'approved' : 'changes') : 'pending';

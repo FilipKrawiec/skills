@@ -2985,6 +2985,14 @@ test('designState: none without a note, pending until the Reviewer rules, the ne
   assert.equal(designState([designNote, verdict('approved'), forged], 'reviewer', trustedLogins(lanes)), 'approved', 'a stranger\'s note does not reset the gate');
 });
 
+test('designState: a verdict or comment that only quotes the note marker is not a note', () => {
+  const quoting = (value, author = 'reviewer') => ({ author, body: `<!-- workflow:design-gate verdict=${value} -->\nPost it as a new \`${designNoteMarker}\` comment.` });
+  assert.equal(designState([designNote, quoting('changes')], 'reviewer'), 'changes', 'a changes verdict quoting the marker still rules');
+  assert.equal(designState([designNote, quoting('approved')], 'reviewer'), 'approved');
+  assert.equal(designState([{ author: 'builder', body: `see ${designNoteMarker} above` }], 'reviewer'), 'none', 'a mention is not a note');
+  assert.equal(designState([{ author: 'builder', body: `\n  ${designNote.body}` }], 'reviewer'), 'pending', 'leading whitespace is allowed');
+});
+
 test('an approved epic with no slices goes to the planner for a design note, never straight to slicing', () => {
   const epic = issue({ number: 9, labels: [label('type:epic')] });
   const step = decideEpic({ epic, slices: [], design: 'none' });
