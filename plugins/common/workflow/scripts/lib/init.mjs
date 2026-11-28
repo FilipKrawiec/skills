@@ -3,9 +3,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertDistinctPushRoles, cachedGithubMetadata, git, githubRepoFromRemote, jsonCommand, lanesFrom, requireUserRepositoryOwner, validConfigShape, workflowLabels } from './core.mjs';
+import { assertDistinctPushRoles, cachedGithubMetadata, cleanEnvironment, git, githubRepoFromRemote, jsonCommand, lanesFrom, requireUserRepositoryOwner, run, validConfigShape, workflowDefaults, workflowLabels } from './core.mjs';
 import { boardFindings } from './board.mjs';
-import { roleLogins } from './identity.mjs';
+import { roleLogins, writer } from './identity.mjs';
 import { role, safetyFacts, safetyFindings } from '../safety.mjs';
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'workflow.mjs');
@@ -48,6 +48,14 @@ walk(root);
 if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
 console.log('design-system gate: no raw primitives outside ' + library);
 `;
+const gateTemplatePath = join(dirname(fileURLToPath(import.meta.url)), '..', 'templates', 'required-check.yml');
+const gateWorkflowPath = '.github/workflows/required-check.yml';
+const bootstrapBranch = 'init-bootstrap';
+const setupJust = "      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4\n        with:\n          just-version: '1.59.0'\n";
+// The gate workflow: an always-running aggregate job named for the required check, on every pull request.
+function renderGate({ check, test, base }) {
+  return readFileSync(gateTemplatePath, 'utf8').replace('__SETUP__\n', test[0] === 'just' ? setupJust : '').replace('__BASE__', base).replace('__CHECK__', JSON.stringify(check)).replace('__TEST__', test.join(' '));
+}
 const markAllow = 'workflow init standing owner approval:';
 
 // Claude Code's per-marketplace auto-update flag: released plugin versions then reach the installation without the owner.
@@ -157,11 +165,35 @@ function defaultBoard(repo) {
   const options = name => (node.fields.nodes.find(field => field?.name === name)?.options || []).map(option => option.name);
   return { url: node.url, statuses: options('Status'), priority: options('Priority'), views: node.views.nodes };
 }
+// The bootstrap pull request is the owner's own: the worktree, commit and pull request need the owner's credential, never the implementer's bot token.
+function defaultWorktree({ root, branch, base }) {
+  const path = join(root, '.worktrees', branch);
+  if (existsSync(path)) return path;
+  const known = spawnSync('git', ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { cwd: root, env: cleanEnvironment() }).status === 0;
+  git('-C', root, 'worktree', 'add', ...(known ? [path, branch] : ['-b', branch, path, `origin/${base}`]));
+  return path;
+}
+function defaultCommit({ path, lanes, message, paths }) {
+  const env = { ...cleanEnvironment(), ...writer(lanes, { ownerBootstrap: true }).commitEnv(path) };
+  run('git', ['add', '--', ...paths], { cwd: path, env });
+  if (!run('git', ['status', '--porcelain', '--', ...paths], { cwd: path, env })) return;
+  run('git', ['commit', '-m', message, '--', ...paths], { cwd: path, env });
+}
+function defaultOpenPullRequest({ path, lanes, repo, base, branch, title, body }) {
+  const { token, env } = writer(lanes, { ownerBootstrap: true }).pushCredential(path);
+  const options = { cwd: path, env: { ...env, GH_TOKEN: token } };
+  const open = JSON.parse(run('gh', ['pr', 'list', '--repo', repo, '--head', branch, '--state', 'open', '--json', 'url'], options));
+  if (open[0]) return open[0].url;
+  return run('gh', ['pr', 'create', '--repo', repo, '--base', base, '--head', branch, '--title', title, '--body', body], options).split('\n').at(-1);
+}
 const defaultIo = {
   root: () => git('rev-parse', '--show-toplevel'),
   remote: () => git('remote', 'get-url', 'origin'),
   settingsPath: () => join(homedir(), '.claude', 'settings.json'),
   runCli,
+  worktree: defaultWorktree,
+  commit: defaultCommit,
+  openPullRequest: defaultOpenPullRequest,
   verifySettings: path => readJson(path),
   log: line => console.log(line),
   baseBranch: defaultBaseBranch,
@@ -291,6 +323,44 @@ export function initCommand(args, io = {}) {
       bad.map(finding => `${finding.name}: is '${finding.actual}', want '${finding.expected}' (${link(pageOf(finding))})`), link(pageOf(bad[0])));
   };
 
+  // No config on base: prepare the bootstrap pull request in a linked worktree, as the owner, so the first commit needs no bot credential.
+  const bootstrap = (base, codeownersText) => {
+    // The commit and push borrow the owner's own credential, so an organisation repository must name a user owner.
+    if (!option(args, '--owner') && !existingConfig?.identities?.owner) {
+      try { env.requireUserOwner(repo); } catch (error) { return fail('agent', 'name the owner with --owner LOGIN, then rerun init', [error.message]); }
+    }
+    if (existingCodeowners !== null && codeownersReviewer(existingCodeowners) !== reviewer) return fail('agent', `fix ${codeownersPath} so its default owner (*) is @${reviewer} alone, then rerun init`, [`${codeownersPath} does not name @${reviewer} as the sole default owner`]);
+    const checks = existingConfig?.github?.requiredChecks ?? workflowDefaults.github.requiredChecks;
+    if (!Array.isArray(checks) || !checks.length || !checks.every(name => typeof name === 'string' && name.trim())) return fail('agent', 'set github.requiredChecks in .agents/config.json to a non-empty list of check names, then rerun init', ['github.requiredChecks is not a non-empty list of names']);
+    const gaps = checks.flatMap(check => requiredCheckProblems(check, env.baseWorkflows(base)));
+    const files = [{ path: '.agents/config.json', text: existingConfig ? readFileSync(configPath, 'utf8') : `${JSON.stringify(defaultConfig({ implementer, reviewer, owner, test }), null, 2)}\n` }];
+    if (codeownersText == null) files.push({ path: '.github/CODEOWNERS', text: existingCodeowners ?? `* @${reviewer}\n` });
+    if (gaps.length) {
+      if (checks.length > 1) return fail('owner', `add a workflow job for each required check (${checks.join(', ')}) that runs on every pull request, through a pull request: init writes its gate template for a single check only, then rerun init`, gaps);
+      if (!gaps.every(gap => gap.startsWith('no workflow job named'))) return fail('agent', 'fix the base workflow job for the required check so it runs on every pull request (no paths filter on pull_request, if: always() when it has needs), through a pull request, then rerun init', gaps);
+      const testArgv = test ?? existingConfig?.steps?.test;
+      if (!Array.isArray(testArgv) || !testArgv.length) return fail('agent', 'set steps.test in .agents/config.json, then rerun init', ['steps.test is not a non-empty argv array']);
+      files.push({ path: gateWorkflowPath, text: renderGate({ check: checks[0], test: testArgv, base }) });
+    }
+    const names = files.map(file => file.path);
+    if (dry) {
+      said(`would prepare the bootstrap pull request on branch ${bootstrapBranch} from ${base}: ${names.join(', ')}`);
+      return fail('owner', 'merge the bootstrap pull request init would prepare, then rerun init', []);
+    }
+    const lanes = { owner, implementer, reviewer };
+    const path = env.worktree({ root, branch: bootstrapBranch, base });
+    for (const file of files) {
+      mkdirSync(dirname(join(path, file.path)), { recursive: true });
+      writeFileSync(join(path, file.path), file.text);
+    }
+    env.commit({ path, lanes, message: 'chore: bootstrap workflow config, CODEOWNERS and required check', paths: names });
+    const pushed = env.runCli(path, ['push', '--owner-bootstrap']);
+    if (!pushed.ok) return fail('owner', `run \`node ${cli} push --owner-bootstrap\` in ${path} signed in to gh as ${owner} (a repository admin), then rerun init`, [`bootstrap push failed: ${pushed.text}`]);
+    const url = env.openPullRequest({ path, lanes, repo, base, branch: bootstrapBranch, title: 'chore: bootstrap workflow config, CODEOWNERS and required check', body: `Prepared by \`workflow init\`: ${names.join(', ')}.\n\nMerge this pull request, then rerun \`workflow init\`; the labels, board, settings and protection steps follow.` });
+    said(`prepared: branch ${bootstrapBranch} in ${path} with ${names.join(', ')}, pushed with the owner-bootstrap credential`);
+    return fail('owner', `merge the bootstrap pull request ${url}, then rerun init`, []);
+  };
+
   const steps = [
     ['plan allows branch protection', () => {
       let info;
@@ -318,32 +388,15 @@ export function initCommand(args, io = {}) {
     }],
     ['config, CODEOWNERS and required checks on base', () => {
       const base = env.baseBranch();
-      if (existingConfig) said(`left untouched: ${configPath} already exists`);
-      else {
-        said(`${dry ? 'would write' : 'wrote'}: ${configPath} (all delivery roles on Claude: Sonnet implementer, Opus others)`);
-        if (!dry) {
-          mkdirSync(dirname(configPath), { recursive: true });
-          writeFileSync(configPath, `${JSON.stringify(defaultConfig({ implementer, reviewer, owner, test }), null, 2)}\n`);
-        }
-      }
-      if (existingCodeowners === null) {
-        said(`${dry ? 'would write' : 'wrote'}: ${codeownersPath} (* @${reviewer})`);
-        if (!dry) {
-          mkdirSync(dirname(codeownersPath), { recursive: true });
-          writeFileSync(codeownersPath, `* @${reviewer}\n`);
-        }
-      } else if (codeownersReviewer(existingCodeowners) === reviewer) said(`left untouched: ${codeownersPath} already names @${reviewer} as the default owner`);
-      else said(`left untouched: ${codeownersPath} does not name @${reviewer} as the sole default owner`);
-      const problems = [];
-      const todo = [];
       const configText = env.baseFile('.agents/config.json', base);
       const codeownersText = env.baseFile('.github/CODEOWNERS', base);
+      if (configText == null) return bootstrap(base, codeownersText);
+      if (existingConfig) said(`left untouched: ${configPath} already exists`);
+      const problems = [];
+      const todo = [];
       let raw = null;
-      if (configText == null) { problems.push(`.agents/config.json is not on ${base}`); todo.push('merge .agents/config.json'); }
-      else {
-        try { raw = JSON.parse(configText); } catch {}
-        if (!validConfigShape(raw)) { raw = null; problems.push(`.agents/config.json on ${base} is not a version 1 workflow config`); todo.push('fix .agents/config.json'); }
-      }
+      try { raw = JSON.parse(configText); } catch {}
+      if (!validConfigShape(raw)) { raw = null; problems.push(`.agents/config.json on ${base} is not a version 1 workflow config`); todo.push('fix .agents/config.json'); }
       if (codeownersText == null) { problems.push(`.github/CODEOWNERS is not on ${base}`); todo.push('merge .github/CODEOWNERS'); }
       let lanes;
       if (raw && codeownersText != null) {

@@ -232,6 +232,19 @@ test('owner bootstrap uses configured Reviewer while Owner comes from the branch
   assert.equal(existsSync(f.env.PUSH_RECORD), true);
 });
 
+test('owner bootstrap takes CODEOWNERS from the branch when the base has none yet', t => {
+  const f = fixture(t);
+  assert.equal(run(f.env.REAL_GIT, ['rm', '-q', configPath, '.github/CODEOWNERS'], { cwd: f.main }).status, 0);
+  commitFixture(f, f.main);
+  f.env.REMOTE_BASE_SHA = run(f.env.REAL_GIT, ['rev-parse', 'HEAD'], { cwd: f.main }).stdout.trim();
+  f.env.FAKE_ACTOR = 'owner'; f.env.AUTH_USERS_FILE = join(f.root, 'auth-users.txt');
+  const result = f.cliRun('push', '--owner-bootstrap');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(f.env.PUSH_RECORD), true);
+  const plain = f.cliRun('push');
+  assert.notEqual(plain.status, 0, 'a push without the flag still needs CODEOWNERS on base');
+});
+
 test('a failed Git command names its exit status and stderr cause', t => {
   const f = fixture(t);
   f.linkedGit('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/missing');

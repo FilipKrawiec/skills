@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse guard: in a repository with .agents/config.json, commits and pushes go through the workflow CLI,
+// PreToolUse guard: in a repository with .agents/config.json on its base ref, commits and pushes go through the workflow CLI,
 // which authors as the implementer and checks scope; plain git would act as the host's Git user.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -48,9 +48,16 @@ export function blockedGitSubcommand(command, cwd = null, isGoverned = governed,
   return null;
 }
 
+// Governed once the default branch holds .agents/config.json, read from the base ref as `core.config` does:
+// a repository whose base has no config yet (the bootstrap branch) is not governed.
 function governed(cwd) {
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
-  return top.status === 0 && existsSync(join(top.stdout.trim(), '.agents', 'config.json'));
+  const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const top = git('rev-parse', '--show-toplevel');
+  if (top.status !== 0) return false;
+  const base = git('symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD');
+  if (base.status !== 0) return false;
+  const found = git('ls-tree', '--name-only', base.stdout.trim(), '--', ':(top).agents/config.json');
+  return found.status === 0 && found.stdout.trim() !== '';
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

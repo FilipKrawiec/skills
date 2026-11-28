@@ -1,6 +1,6 @@
 # Setting up a repository for drive
 
-The agent runs `node <this-skill-directory>/../../scripts/workflow.mjs init` and walks the owner through each owner step it names. It checks live, in order: plan, accounts, config, CODEOWNERS and a base job per `github.requiredChecks` name on every pull request, labels, board, repository settings, branch protection, agent settings. It stops at the first failure, names who acts (command or settings link) and resumes on rerun. `--dry-run` changes nothing; `--implementer`, `--reviewer`, `--test` seed a config; `--library PATH` adds a gate; `--runner` installs the runner ([runner.md](runner.md)).
+The agent runs `node <this-skill-directory>/../../scripts/workflow.mjs init` and walks the owner through each owner step. It checks, in order: plan, accounts, config, CODEOWNERS and a base job per `github.requiredChecks` name on every pull request, labels, board, repository settings, branch protection, agent settings. With no config on base it prepares the bootstrap pull request (config, CODEOWNERS, `requiredChecks[0]` gate job) as the owner via `push --owner-bootstrap`; the owner merges it and reruns. It stops at the first failure, names who acts, resumes on rerun. `--dry-run` changes nothing; `--implementer`, `--reviewer`, `--test` seed a config; `--library PATH` adds a gate; `--runner` installs the runner ([runner.md](runner.md)).
 
 ## Configuration: `.agents/config.json`
 

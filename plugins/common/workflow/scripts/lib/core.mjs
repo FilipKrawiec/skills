@@ -153,7 +153,9 @@ export function config(requireLanes = true, allowBootstrap = false, allowBootstr
   if (raw && source === 'branch bootstrap' && !allowBootstrapBranchOwner && Object.hasOwn(raw.identities || {}, 'owner')) {
     throw new Error('A branch config may set identities.owner only for push --owner-bootstrap; merge it to base first');
   }
-  const lanes = lanesFrom(raw, { repo: githubRepoFromRemote(git('remote', 'get-url', 'origin')), base: baseRef.slice('refs/remotes/origin/'.length), codeownersText: codeownersContents(baseRef) });
+  // A first-config push carries its CODEOWNERS on the branch when the base has none yet.
+  const codeownersText = source === 'branch bootstrap' && !git('ls-tree', '--name-only', baseRef, '--', ':(top).github/CODEOWNERS') ? git('show', 'HEAD:.github/CODEOWNERS') : codeownersContents(baseRef);
+  const lanes = lanesFrom(raw, { repo: githubRepoFromRemote(git('remote', 'get-url', 'origin')), base: baseRef.slice('refs/remotes/origin/'.length), codeownersText });
   // The commit the configuration came from, so an instruction can name it.
   lanes.configCommit = configPath ? git('rev-parse', configPath.startsWith('HEAD:') ? 'HEAD' : baseRef) : undefined;
   return { root, lanes, baseRef, configSource: source, configAvailable: Boolean(configPath) };

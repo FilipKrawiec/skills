@@ -50,12 +50,14 @@ function credential(root, login, label) {
 }
 
 // The Mac adapter: the implementer's own gh account commits and pushes.
-const mac = { name: 'mac', label: 'implementer', credentialLogin: lanes => lanes.implementer, assertAuthority() {} };
+const mac = { name: 'mac', label: 'implementer', credentialLogin: lanes => lanes.implementer, commitLogin: lanes => lanes.implementer, assertAuthority() {} };
 // The owner-bootstrap adapter: a first-config push borrows the configured owner's credential, which must be a repository admin.
 const ownerBootstrap = {
   name: 'owner-bootstrap',
   label: 'configured owner',
   credentialLogin: lanes => lanes.owner,
+  // The bootstrap commit is the owner's own, so it reads no implementer (bot) credential.
+  commitLogin: lanes => lanes.owner,
   assertAuthority(root, repo, actor, env) {
     const permission = jsonCommand('gh', ['api', '--hostname', 'github.com', `repos/${repo}/collaborators/${encodeURIComponent(actor)}/permission`], { cwd: root, env }).role_name;
     if (permission !== 'admin') throw new Error('Owner bootstrap requires an authenticated repository admin');
@@ -93,11 +95,11 @@ export function writer(lanes, { ownerBootstrap: bootstrap = false, env = process
     login: lanes.implementer,
     adapter: adapter.name,
     credentialLogin,
-    // Commits carry the implementer's GitHub identity, never the machine's Git user, so the owner can approve them.
+    // Commits carry the adapter's GitHub identity (the implementer's; the owner's for a bootstrap), never the machine's Git user, so the owner can approve them.
     commitEnv(root) {
-      const login = lanes.implementer;
-      if (typeof login !== 'string' || !loginPattern.test(login)) throw new Error('Configure identities.implementer before committing');
-      const { token, env } = credential(root, login, 'implementer');
+      const login = adapter.commitLogin(lanes);
+      if (typeof login !== 'string' || !loginPattern.test(login)) throw new Error(`Configure identities.${bootstrap ? 'owner' : 'implementer'} before committing`);
+      const { token, env } = credential(root, login, adapter.label);
       return noreply(login, jsonCommand('gh', ['api', '--hostname', 'github.com', `users/${login}`], { cwd: root, env: { ...env, GH_TOKEN: token } }).id);
     },
     // The token to push with and the account it authenticates as, which must be the authorized one and never the Reviewer.

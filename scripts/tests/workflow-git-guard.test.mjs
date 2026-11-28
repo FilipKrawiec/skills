@@ -17,6 +17,17 @@ test('git guard finds plain commits and pushes in compound commands', () => {
   }
 });
 
+// A checkout the workflow governs: .agents/config.json is committed on the base ref (origin/HEAD), as core.config reads it.
+function configureBase(dir, { config = true } = {}) {
+  mkdirSync(join(dir, '.agents'), { recursive: true });
+  writeFileSync(join(dir, '.agents', 'config.json'), '{}');
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).status, 0, args.join(' '));
+  if (config) git('add', '.agents/config.json');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+}
+
 function runGuard(cwd, command) {
   return spawnSync(process.execPath, [guard], { input: JSON.stringify({ cwd, tool_input: { command } }), encoding: 'utf8' });
 }
@@ -25,8 +36,7 @@ test('git guard blocks plain commits only in repositories with workflow config',
   const root = mkdtempSync(join(tmpdir(), 'git-guard-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const name of ['governed', 'plain']) assert.equal(spawnSync('git', ['init', '-q', join(root, name)]).status, 0);
-  mkdirSync(join(root, 'governed', '.agents'));
-  writeFileSync(join(root, 'governed', '.agents', 'config.json'), '{}');
+  configureBase(join(root, 'governed'));
   const blocked = runGuard(join(root, 'governed'), 'git commit -m x');
   assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /workflow\.mjs commit/);
@@ -41,8 +51,7 @@ test('git guard blocks plain commits only in repositories with workflow config',
   assert.equal(runGuard(join(root, 'plain'), 'cd "$TARGET" && git push').status, 0);
   const spaced = join(root, 'governed repo');
   assert.equal(spawnSync('git', ['init', '-q', spaced]).status, 0);
-  mkdirSync(join(spaced, '.agents'));
-  writeFileSync(join(spaced, '.agents', 'config.json'), '{}');
+  configureBase(spaced);
   for (const command of [`cd "${spaced}" && git commit -m x`, `git -C '${spaced}' commit -m x`, 'cd /nonexistent; git commit -m x', 'cd -P . && git commit -m x', 'cd - && git push']) {
     assert.equal(runGuard(spaced, command).status, 2, command);
   }
@@ -53,8 +62,7 @@ test('git guard allows plain commit, push and merge in a cloud session and still
   const root = mkdtempSync(join(tmpdir(), 'git-guard-cloud-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(spawnSync('git', ['init', '-q', join(root, 'governed')]).status, 0);
-  mkdirSync(join(root, 'governed', '.agents'));
-  writeFileSync(join(root, 'governed', '.agents', 'config.json'), '{}');
+  configureBase(join(root, 'governed'));
   const cloud = { ...process.env, CLAUDE_CODE_REMOTE: 'true' };
   const mac = { ...process.env, CLAUDE_CODE_REMOTE: '' };
   const guarded = (env, command) => spawnSync(process.execPath, [guard], { input: JSON.stringify({ cwd: join(root, 'governed'), tool_input: { command } }), encoding: 'utf8', env }).status;
@@ -64,4 +72,26 @@ test('git guard allows plain commit, push and merge in a cloud session and still
   }
   assert.equal(blockedGitSubcommand('git commit -m x', join(root, 'governed'), () => true, { CLAUDE_CODE_REMOTE: 'true' }), null);
   assert.equal(blockedGitSubcommand('git commit -m x', join(root, 'governed'), () => true, {}), 'commit');
+});
+
+test('git guard governs a checkout only once its base ref holds .agents/config.json', t => {
+  const root = mkdtempSync(join(tmpdir(), 'git-guard-bootstrap-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, 'repo');
+  assert.equal(spawnSync('git', ['init', '-q', repo]).status, 0);
+  // Before bootstrap: the base has no config, so a config file in the working tree (the bootstrap branch) does not govern it.
+  configureBase(repo, { config: false });
+  for (const command of ['git commit -m x', 'git push', 'git merge origin/main']) assert.equal(runGuard(repo, command).status, 0, `ungoverned: ${command}`);
+  // A checkout with no origin/HEAD at all is not governed either.
+  const lone = join(root, 'lone');
+  assert.equal(spawnSync('git', ['init', '-q', lone]).status, 0);
+  mkdirSync(join(lone, '.agents'));
+  writeFileSync(join(lone, '.agents', 'config.json'), '{}');
+  assert.equal(runGuard(lone, 'git commit -m x').status, 0);
+  // After the bootstrap pull request merges, the base holds the config and governance is unchanged.
+  const merged = join(root, 'merged');
+  assert.equal(spawnSync('git', ['init', '-q', merged]).status, 0);
+  configureBase(merged);
+  assert.equal(runGuard(merged, 'git commit -m x').status, 2);
+  assert.equal(runGuard(merged, 'git push').status, 2);
 });
