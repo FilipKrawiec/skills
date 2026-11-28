@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { commandEffort, commandModel, findUsageComment, parseUsage, transcriptUsage, transcriptUsageLine, parseUsageComment, parseUsageLine, recordUsage, usageComment, usageCost, usageEntry, usageHost, usageSummary, usageTotals, visibleResult } from '../../plugins/common/workflow/scripts/lib/usage.mjs';
+import { commandEffort, commandModel, findUsageComment, usageEntries, parseUsage, transcriptUsage, transcriptUsageLine, parseUsageComment, parseUsageLine, recordUsage, usageComment, usageCost, usageEntry, usageHost, usageSummary, usageTotals, visibleResult } from '../../plugins/common/workflow/scripts/lib/usage.mjs';
 import { architectureNote, exportedSymbols, issueCriteria, reviewPacket } from '../../plugins/common/workflow/scripts/lib/packet.mjs';
 import { deliveryAssignment, drive, githubIo, handBackRole, parseHandBack, reviewerBrief, reviewerCommand } from '../../plugins/common/workflow/scripts/lib/drive.mjs';
 import { statusCommand } from '../../plugins/common/workflow/scripts/lib/state.mjs';
@@ -99,6 +99,47 @@ test('recordUsage creates the comment, then updates it, ignores a repeated key a
 });
 
 const lanes = { repo: 'acme/app', base: 'main', implementer: 'builder', reviewer: 'reviewer', owner: 'owner', requiredChecks: ['verify'] };
+test('in a cloud session status totals a usage comment by the implementer and one by the owner, and ignores a stranger third', () => {
+  const pr = { number: 5, url: 'u', state: 'OPEN', isDraft: false, headRefOid: 'a'.repeat(40), labels: [], reviews: [], statusCheckRollup: [], closingIssuesReferences: [], body: 'Closes #3', mergeable: 'MERGEABLE' };
+  const row = (role, key) => usageEntry({ role, host: 'claude', model: 'opus', usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: 0.5 }, key });
+  const comments = [
+    { id: 1, user: { login: 'builder' }, body: usageComment([row('reviewer', 'session-r1'), row('implementer', 'session-i1')]) },
+    { id: 2, user: { login: 'Owner' }, body: usageComment([row('implementer', 'session-i2'), row('reviewer', 'session-r1')]) },
+    { id: 3, user: { login: 'stranger' }, body: usageComment([row('implementer', 'session-x'), row('implementer', 'session-y')]) },
+  ];
+  const read = args => (args[0] === 'api' && args[1] === 'user' ? { login: 'Owner', id: 7 } : args[1] === '--paginate' ? (args[3].includes('/issues/5/') ? [comments] : [[]]) : { pull_request: {} });
+  const run = () => { const lines = []; const log = console.log; console.log = line => lines.push(line); try { statusCommand(['5'], lanes, read, () => pr); } finally { console.log = log; } return JSON.parse(lines[0]); };
+  process.env.CLAUDE_CODE_REMOTE = 'true';
+  try {
+    const sessions = role => run().usage.filter(entry => entry.role === role).reduce((sum, entry) => sum + entry.sessions, 0);
+    assert.equal(sessions('implementer'), 2, 'the implementer and owner rows both count; the stranger rows do not');
+    assert.equal(sessions('reviewer'), 1, 'the same session key in two comments counts once');
+  } finally { delete process.env.CLAUDE_CODE_REMOTE; }
+  const mac = run().usage.filter(entry => entry.role === 'implementer').reduce((sum, entry) => sum + entry.sessions, 0);
+  assert.equal(mac, 1, 'on the Mac only the configured implementer counts');
+});
+test('usageEntries merges every writer comment, de-duplicates by key and ignores a stranger', () => {
+  const row = key => usageEntry({ role: 'implementer', host: 'claude', model: 'opus', usage: null, key });
+  const comments = [
+    { id: 1, user: { login: 'builder' }, body: usageComment([row('a'), row('b')]) },
+    { id: 2, user: { login: 'owner' }, body: usageComment([row('b'), row('c')]) },
+    { id: 3, user: { login: 'stranger' }, body: usageComment([row('d')]) },
+  ];
+  assert.deepEqual(usageEntries(comments, new Set(['builder', 'owner'])).map(entry => entry.key), ['a', 'b', 'c']);
+  assert.deepEqual(usageEntries(comments, new Set(['builder'])).map(entry => entry.key), ['a', 'b']);
+});
+test('recordUsage edits only its own comment even when the owner wrote one, and skips a key either writer holds', () => {
+  const row = key => usageEntry({ role: 'implementer', host: 'claude', model: 'opus', usage: null, key });
+  const store = [{ id: 1, user: { login: 'builder' }, body: usageComment([row('a')]) }, { id: 2, user: { login: 'owner' }, body: usageComment([row('b')]) }];
+  const writes = [];
+  const options = { gh: () => [store], write: args => writes.push(args) };
+  recordUsage({ repo: 'acme/app', pr: 5, author: 'owner', writers: new Set(['builder', 'owner']), entry: row('c') }, options);
+  assert.match(writes[0].join(' '), /PATCH repos\/acme\/app\/issues\/comments\/2/);
+  recordUsage({ repo: 'acme/app', pr: 5, author: 'owner', writers: new Set(['builder', 'owner']), entry: row('a') }, options);
+  assert.equal(writes.length, 1, 'a key the other writer recorded is not recorded again');
+  recordUsage({ repo: 'acme/app', pr: 5, author: 'someone', writers: new Set(['builder', 'owner']), entry: row('z') }, options);
+  assert.match(writes[1].join(' '), /POST repos\/acme\/app\/issues\/5\/comments/, 'an account with no comment of its own posts a new one');
+});
 test('status shows per-PR usage totals, "unreported" with none, and survives a failed read', () => {
   const pr = { number: 5, url: 'u', state: 'OPEN', isDraft: false, headRefOid: 'a'.repeat(40), labels: [], reviews: [], statusCheckRollup: [], closingIssuesReferences: [], body: 'Closes #3', mergeable: 'MERGEABLE' };
   const run = read => { const lines = []; const log = console.log; console.log = line => lines.push(line); try { statusCommand(['5'], lanes, read, () => pr); } finally { console.log = log; } return JSON.parse(lines[0]); };

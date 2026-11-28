@@ -312,3 +312,35 @@ test('push refuses an organization repository whose CODEOWNERS names only the Re
   assert.match(result.stderr, /identities\.owner/);
   assertNoPush(f);
 });
+
+// A cloud session delivers as its own account through its own credential path: the owner may be the delivery actor.
+const cloudFixture = t => {
+  const f = fixture(t);
+  Object.assign(f.env, { CLAUDE_CODE_REMOTE: 'true', GH_TOKEN: 'SECRET_TOKEN', FAKE_ACTOR: 'owner' });
+  return f;
+};
+
+test('in a cloud session commit and push run as the session account, which may be the owner', t => {
+  const f = cloudFixture(t);
+  const remote = nativeRemote(f);
+  writeFileSync(join(f.repo, 'new.txt'), 'change');
+  const committed = f.cliRun('commit', '--message', 'feat: cloud change', '--', 'new.txt');
+  assert.equal(committed.status, 0, committed.stderr);
+  assert.equal(f.linkedGit('show', '-s', '--format=%an <%ae>|%cn <%ce>', 'HEAD').stdout.trim(), 'owner <4242+owner@users.noreply.github.com>|owner <4242+owner@users.noreply.github.com>');
+  const head = f.linkedGit('rev-parse', 'HEAD').stdout.trim();
+  const pushed = f.cliRun('push');
+  assert.equal(pushed.status, 0, pushed.stderr);
+  assert.equal(JSON.parse(pushed.stdout).actor, 'owner');
+  assert.equal(run(f.env.REAL_GIT, ['--git-dir', remote, 'rev-parse', 'refs/heads/feature/test']).stdout.trim(), head);
+  assert.equal(f.linkedGit('rev-parse', 'refs/remotes/origin/feature/test').stdout.trim(), head);
+});
+
+test('in a cloud session the delivery actor is never the Reviewer', t => {
+  const f = cloudFixture(t);
+  f.env.FAKE_ACTOR = 'reviewer';
+  nativeRemote(f);
+  const result = f.cliRun('push');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Reviewer/);
+  assertNoPush(f);
+});

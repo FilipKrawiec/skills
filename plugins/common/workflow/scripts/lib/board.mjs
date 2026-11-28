@@ -1,5 +1,5 @@
 import { gh, githubMetadataPath, jsonCommand, missingProjectScope, readThroughLocalCache, run, workflowDefaults } from './core.mjs';
-import { deliveryWriters } from './identity.mjs';
+import { deliveryWriters, isCloudSession } from './identity.mjs';
 import { sharedRead } from './quota.mjs';
 
 // Issue and PR facts `drive`, `status`, `pr` and the issue commands read from GitHub, and the board's Status column.
@@ -63,14 +63,26 @@ export function prLinkedIssues(pr, repo) {
   const parts = [...(pr.body || '').matchAll(/^\s*Part of #(\d+)\b/gim)].map(match => Number(match[1]));
   return [...new Set([...closes, ...keywords, ...parts])];
 }
-export function prRecord(pr, cfg) {
+// Owner decision 2026-11-28. GitHub refuses an author's own approval, so in a cloud session a PR the owner authored counts as
+// owner-approved through a decision the owner records on it: a comment by the owner whose first line is
+// `<!-- workflow:owner-decision sha=<head> -->` (a card decision is recorded the same way), or `... withdrawn -->` to take it back.
+// Judged like drive's `ownerApproved`: the newest owner event decides, a later head or an edit withdraws it, anything unreadable fails closed.
+const ownerDecisionMarker = /^<!-- workflow:owner-decision (?:sha=([0-9a-f]{40,64})|(withdrawn)) -->/;
+export function ownerDecisionRecorded(pr, cfg, { cloud = isCloudSession() } = {}) {
+  const owner = cfg.owner?.toLowerCase();
+  if (!cloud || !owner || pr.author?.login?.toLowerCase() !== owner || !pr.headRefOid || !Array.isArray(pr.comments)) return false;
+  const event = pr.comments.filter(comment => comment.author?.login?.toLowerCase() === owner && ownerDecisionMarker.test(comment.body || '')).at(-1);
+  const sha = ownerDecisionMarker.exec(event?.body || '')?.[1];
+  return Boolean(sha && sha.toLowerCase() === pr.headRefOid.toLowerCase() && event.includesCreatedEdit === false);
+}
+export function prRecord(pr, cfg, options = {}) {
   const issues = prLinkedIssues(pr, cfg.repo);
   const reviews = pr.reviews || [];
   const mine = reviews.filter(review => review.author?.login?.toLowerCase() === cfg.reviewer.toLowerCase());
   const head = pr.headRefOid;
   const approved = reviewerApproved(pr, cfg);
   const ownerMine = reviews.filter(review => review.author?.login?.toLowerCase() === cfg.owner?.toLowerCase()).at(-1);
-  const ownerApproved = Boolean(cfg.owner && ownerMine?.state === 'APPROVED' && ownerMine.commit?.oid === head);
+  const ownerApproved = Boolean(cfg.owner && ownerMine?.state === 'APPROVED' && ownerMine.commit?.oid === head) || ownerDecisionRecorded(pr, cfg, options);
   const verdictOf = review => /<!-- agent-review\b[^>]*\bverdict=(\w+)/.exec(review?.body || '')?.[1] || null;
   // A dismissed review (say, after the merge base changed) no longer reviews the head, so the PR awaits a fresh verdict.
   // Once a PR is ready, an unapproved `ready` verdict at its head was the hand-off, so the PR awaits the Reviewer's approval.

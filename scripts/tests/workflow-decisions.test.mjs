@@ -1,4 +1,4 @@
-// Owner decisions of epics #409 and #560 that code or skill text implements, one test each, named with its decision and date.
+// Owner decisions of epics #409, #560 and #826 that code or skill text implements, one test each, named with its decision and date.
 // The owner is notified when this file merges. A decision changes only when the owner records a new one first: never edit,
 // weaken or delete a test here to make a change pass; stop and ask the owner. Exception (owner decision on #824): when a
 // wording-only change leaves a decision's meaning unchanged, an agent may update that pin's phrase and name the decision.
@@ -8,6 +8,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { deliveryAssignment, drive, decideIssue, implementerBrief, modelForStep, reviewerBrief, sessionFor, reviewerCommand } from '../../plugins/common/workflow/scripts/lib/drive.mjs';
 import { prState } from '../../plugins/common/workflow/scripts/lib/state.mjs';
+import { prAutoMergeRefusal } from '../../plugins/common/workflow/scripts/lib/pr.mjs';
+import { blockedGitSubcommand } from '../../plugins/common/workflow/scripts/git-guard.mjs';
+import { deliveryWriters, writer } from '../../plugins/common/workflow/scripts/lib/identity.mjs';
 
 const root = new URL('../../', import.meta.url);
 const text = path => readFileSync(new URL(path, root), 'utf8');
@@ -85,4 +88,51 @@ test('decision 2026-11-16 (#560): only the owner changes a recorded decision', (
   assert.match(text('.github/workflows/policy-notice.yml'), /workflow-decisions\\\.test\\\.mjs/);
   assert.match(text('plugins/common/workflow/skills/spec/references/decision-records.md'), /decision changes only when the owner records a new one first/);
   assert.match(text('scripts/tests/workflow-decisions.test.mjs'), /A decision changes only when the owner records a new one first/);
+});
+
+const safety = () => text('plugins/common/workflow/skills/deliver/references/cloud-delivery.md');
+const cloudEnv = { CLAUDE_CODE_REMOTE: 'true' };
+const session = login => () => ({ login, id: 9 });
+
+test('decision 2026-11-26 (#826): delivery runs from cloud threads as the session account, never as the Reviewer', () => {
+  assert.match(safety(), /Delivery from cloud threads/);
+  assert.equal(writer(lanes, { env: cloudEnv, account: session('owner') }).login, 'owner');
+  assert.throws(() => writer(lanes, { env: cloudEnv, account: session('reviewer') }), /Reviewer/);
+  assert.equal(blockedGitSubcommand('git push', '/repo', () => true, cloudEnv), null);
+  assert.equal(blockedGitSubcommand('git push', '/repo', () => true, {}), 'push');
+  assert.deepEqual([...deliveryWriters(lanes, { env: cloudEnv, account: session('owner') })].sort(), ['builder', 'owner']);
+});
+
+test('decision 2026-11-26 (#826): settings enforce no self-approval, so cloud delivery adds no bypass', () => {
+  assert.match(safety(), /Settings enforce no self-approval/);
+  assert.match(safety(), /latest-push approval/);
+  const approved = pr({ baseRefName: 'main', author: { login: 'builder' }, reviews: [verdict('ready', 'APPROVED')] });
+  const policy = { reviews: [1, true, true, true], checks: ['verify'], strictChecks: ['verify'] };
+  assert.equal(prAutoMergeRefusal(approved, { ...lanes, requiredChecks: ['verify'] }, policy, { cloud: true }), null);
+  assert.match(prAutoMergeRefusal({ ...approved, reviews: [] }, { ...lanes, requiredChecks: ['verify'] }, policy, { cloud: true }), /no Reviewer approval/, 'the author\'s own state never replaces the Reviewer\'s approval');
+});
+
+test('decision 2026-11-26 (#826): no autonomous delivery, a cloud session delivers only when the owner starts it', () => {
+  assert.match(safety(), /No autonomous delivery/);
+  assert.match(safety(), /nothing delivers on a schedule, from GitHub Actions or without a person's session/);
+  assert.match(text('AGENTS.md'), /Deliver through `drive <issue\|epic>` from the owner's session/);
+});
+
+test('decision 2026-11-26 (#826): the Reviewer runs on the owner\'s Mac only and nothing new is stored on GitHub', () => {
+  assert.match(safety(), /Mac-only Reviewer, nothing new stored on GitHub/);
+  assert.match(safety(), /The Reviewer never runs in Actions and no new secret, runner or token is stored on GitHub/);
+  assert.equal(writer(lanes, { env: cloudEnv, account: session('owner') }).pushCredential('/r').token, null, 'a cloud push reads no token');
+});
+
+test('decision 2026-11-28 (#826): a cloud PR the owner authored merges on the owner\'s recorded decision for its head, with the Reviewer\'s approval still required', () => {
+  const cfg = { ...lanes, requiredChecks: ['verify'] };
+  const policy = { reviews: [1, true, true, true], checks: ['verify'], strictChecks: ['verify'] };
+  const owned = extra => pr({ baseRefName: 'main', author: { login: 'owner' }, labels: [label('review:owner')], reviews: [verdict('owner', 'APPROVED')], comments: [{ author: { login: 'owner' }, body: `<!-- workflow:owner-decision sha=${head} -->`, includesCreatedEdit: false }], ...extra });
+  assert.match(safety(), /A PR the owner authored in cloud \(2026-11-28\)/);
+  assert.equal(prAutoMergeRefusal(owned(), cfg, policy, { cloud: true }), null);
+  assert.match(prAutoMergeRefusal(owned(), cfg, policy, { cloud: false }), /review:owner holds/, 'only in cloud mode');
+  assert.match(prAutoMergeRefusal(owned({ author: { login: 'builder' } }), cfg, policy, { cloud: true }), /review:owner holds/, 'only when the owner authored it');
+  assert.match(prAutoMergeRefusal(owned({ reviews: [] }), cfg, policy, { cloud: true }), /no Reviewer approval/, 'the Reviewer\'s approval stays required');
+  assert.match(prAutoMergeRefusal(owned({ comments: [] }), { ...cfg, publishOnMerge: true }, policy, { cloud: true }), /holds it until owner approves/, 'the publish-on-merge check stays');
+  assert.match(prState(owned({ comments: [] }), lanes, { cloud: true }).next.reason, /workflow:owner-decision sha=/, 'the owner is prompted through the owner step');
 });

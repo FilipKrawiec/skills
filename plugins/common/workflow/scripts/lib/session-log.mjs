@@ -124,7 +124,8 @@ export function parseSessionLogs(comments = [], writers) {
 }
 // The usage rows these records carry, keyed `session-<id>`: `status` totals them by role and model beside the usage comment's.
 export function sessionLogEntries(comments, writers) {
-  return parseSessionLogs(comments, writers).filter(record => !record.missing).map(record => ({
+  const seen = new Set();
+  return parseSessionLogs(comments, writers).filter(record => !record.missing && !seen.has(record.id) && seen.add(record.id)).map(record => ({
     role: record.role, host: record.host || 'unreported', model: record.model || 'unreported', effort: record.effort || 'unreported',
     input: record.input ?? null, output: record.output ?? null, cacheRead: record.cacheRead ?? null, cacheWrite: record.cacheWrite ?? null, cost: record.cost ?? null, key: `session-${record.id}`,
   }));
@@ -168,13 +169,16 @@ const noteFailure = (directory, line) => { try { mkdirSync(directory, { recursiv
 
 // Collects one session: locate, redact, refuse on a surviving secret, upload, comment once. Returns what happened; never throws.
 // `session` is { id, role, status|outcome, usage (a hand-back `usage:` line), model, effort }.
-export function collectSession({ repo, pr, author, session, github = githubApi(repo, pr), store = fsStore(), logDirectory = sessionLogDirectory(repo), env = process.env, redactor = redact }) {
+// `author` is the one account this process writes as: only its own comment and gist are patched or extended. `writers` (default:
+// `author`) are the accounts whose collected sessions count, so a session one machine uploaded is never uploaded again by another.
+export function collectSession({ repo, pr, author, writers = author, session, github = githubApi(repo, pr), store = fsStore(), logDirectory = sessionLogDirectory(repo), env = process.env, redactor = redact }) {
   const { id, role } = session;
   const base = { id, role, outcome: session.outcome || session.status || null };
   try {
-    const records = parseSessionLogs(github.comments(), author);
+    const comments = github.comments();
+    if (parseSessionLogs(comments, writers).some(record => record.id === id && !record.missing)) return { skipped: 'collected' };
+    const records = parseSessionLogs(comments, author);
     const existing = records.find(record => record.id === id);
-    if (existing && !existing.missing) return { skipped: 'collected' };
     try {
       const path = locateTranscript(id, store);
       if (!path) throw new Error('no transcript found for the session id');

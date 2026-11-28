@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { prAutoMergeRefusal, prReadyRefusal } from '../../plugins/common/workflow/scripts/lib/pr.mjs';
+import { prRecord } from '../../plugins/common/workflow/scripts/lib/board.mjs';
 import { fixture } from './support/workflow-cli-fixture.mjs';
 
 const head = 'a'.repeat(40);
@@ -177,4 +178,43 @@ test('workflow pr rejects malformed arguments', t => {
     assert.equal(result.status, 1, args.join(' '));
     assert.match(result.stderr, /Usage: pr ready\|auto-merge --pr NUMBER/);
   }
+});
+
+// Owner decision 2026-11-28: in cloud mode a PR the owner authored counts as owner-approved through a recorded owner decision bound to its head.
+const decision = (sha = head, extra = {}) => ({ author: { login: 'owner' }, body: `<!-- workflow:owner-decision sha=${sha} -->\nOwner decision: approve head ${sha}.`, createdAt: '2026-11-28T10:00:00Z', includesCreatedEdit: false, ...extra });
+const ownerPr = (extra = {}) => ready({ author: { login: 'owner' }, labels: [{ name: 'review:owner' }], reviews: [verdict('team', 'owner', 'APPROVED')], comments: [decision()], ...extra });
+const cloud = { cloud: true };
+
+test('a cloud owner-authored review:owner PR merges on the owner\'s recorded decision for its head plus the Reviewer\'s approval', () => {
+  assert.equal(prAutoMergeRefusal(ownerPr(), cfg, policy, cloud), null);
+  assert.equal(prRecord(ownerPr(), cfg, cloud).ownerApproved, true);
+  assert.equal(prAutoMergeRefusal(ownerPr(), { ...cfg, publishOnMerge: true }, policy, cloud), null, 'the decision is the owner approval the publish-on-merge check asks for');
+});
+
+test('the recorded owner decision counts only in cloud mode and only for a PR the owner authored', () => {
+  assert.match(prAutoMergeRefusal(ownerPr(), cfg, policy), /review:owner holds/, 'the Mac needs the owner\'s GitHub approval');
+  assert.match(prAutoMergeRefusal(ownerPr(), cfg, policy, { cloud: false }), /review:owner holds/);
+  assert.equal(prRecord(ownerPr(), cfg, { cloud: false }).ownerApproved, false);
+  assert.match(prAutoMergeRefusal(ownerPr({ author: { login: 'builder' } }), cfg, policy, cloud), /review:owner holds/, 'a PR the implementer authored needs the owner\'s own approval');
+  assert.match(prAutoMergeRefusal(ownerPr({ author: undefined }), cfg, policy, cloud), /review:owner holds/);
+  assert.match(prAutoMergeRefusal(ownerPr({ comments: [decision(head, { author: { login: 'mallory' } })] }), cfg, policy, cloud), /review:owner holds/, 'only the owner\'s marker counts');
+  assert.match(prAutoMergeRefusal(ownerPr({ comments: [] }), { ...cfg, publishOnMerge: true }, policy, cloud), /holds it until owner approves/);
+  assert.match(prAutoMergeRefusal(ownerPr({ comments: undefined }), cfg, policy, cloud), /review:owner holds/, 'unreadable comments fail closed');
+});
+
+test('a recorded owner decision is withdrawn by a later head, an edit or a withdrawal, and the newest owner event wins', () => {
+  const other = 'b'.repeat(40);
+  const refused = comments => assert.match(prAutoMergeRefusal(ownerPr({ comments }), cfg, policy, cloud) || '', /review:owner holds/);
+  refused([decision(other)]);
+  refused([decision(head, { includesCreatedEdit: true })]);
+  refused([decision(head), { author: { login: 'owner' }, body: '<!-- workflow:owner-decision withdrawn -->', includesCreatedEdit: false }]);
+  refused([decision(head), decision(other)]);
+  assert.equal(prAutoMergeRefusal(ownerPr({ comments: [decision(other), decision(head)] }), cfg, policy, cloud), null, 'a newer decision for the head wins over an older one');
+  assert.equal(prAutoMergeRefusal(ownerPr({ comments: [decision(head), { author: { login: 'mallory' }, body: '<!-- workflow:owner-decision withdrawn -->' }] }), cfg, policy, cloud), null, 'a stranger cannot withdraw it');
+});
+
+test('the Reviewer\'s approval of the head and a clean owner state stay required with a recorded decision', () => {
+  assert.match(prAutoMergeRefusal(ownerPr({ reviews: [] }), cfg, policy, cloud), /no Reviewer approval/);
+  assert.match(prAutoMergeRefusal(ownerPr({ reviews: [verdict('team', 'owner', 'APPROVED'), { author: { login: 'owner' }, state: 'CHANGES_REQUESTED', body: '', commit: { oid: head } }] }), cfg, policy, cloud), /requests changes/);
+  assert.match(prAutoMergeRefusal(ownerPr({ statusCheckRollup: [{ name: 'verify', conclusion: 'FAILURE' }] }), cfg, policy, cloud), /checks failed/);
 });

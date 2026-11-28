@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { effectiveBranchPolicy } from '../safety.mjs';
-import { prLinkedIssues, prRecord, reviewerApproved } from './board.mjs';
+import { ownerDecisionRecorded, prLinkedIssues, prRecord, reviewerApproved } from './board.mjs';
 import { clearReadMemo, jsonCommand, run } from './core.mjs';
 
 export const failedStates = ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
@@ -34,7 +34,7 @@ export function prReadyRefusal(pr, cfg) {
 // Why `pr auto-merge` may not turn on squash auto-merge, or null: the PR is ready, the Reviewer approved its head with
 // `verdict=ready` (`verdict=owner` under `review:owner`, which also needs the owner's approval at that head), no owner change
 // request stands, no check failed, it links an issue, it targets the configured base, and that base requires code-owner review and the configured checks.
-export function prAutoMergeRefusal(pr, cfg, policy) {
+export function prAutoMergeRefusal(pr, cfg, policy, options = {}) {
   if (pr.state !== 'OPEN') return `PR #${pr.number} is ${String(pr.state).toLowerCase()}`;
   if (pr.isDraft) return `PR #${pr.number} is a draft; run pr ready first`;
   if (pr.baseRefName !== cfg.base) return `PR #${pr.number} targets ${pr.baseRefName}, not ${cfg.base}`;
@@ -51,13 +51,14 @@ export function prAutoMergeRefusal(pr, cfg, policy) {
   if (!reviewerApproved({ ...pr, labels: pr.labels || [] }, cfg)) return `no Reviewer approval with agent-review verdict=${ownerLane ? 'owner' : 'ready'} at head ${pr.headRefOid}`;
   const owner = (pr.reviews || []).filter(review => review.author?.login?.toLowerCase() === cfg.owner?.toLowerCase() && review.state !== 'COMMENTED').at(-1);
   if (owner?.state === 'CHANGES_REQUESTED') return `the owner ${cfg.owner} requests changes`;
-  const ownerApprovedHead = owner?.state === 'APPROVED' && owner.commit?.oid === pr.headRefOid;
+  // A cloud session's owner-authored PR cannot take the owner's GitHub approval, so the owner's recorded decision for the head stands in for it.
+  const ownerApprovedHead = (owner?.state === 'APPROVED' && owner.commit?.oid === pr.headRefOid) || ownerDecisionRecorded(pr, cfg, options);
   if (ownerLane && !ownerApprovedHead) return `review:owner holds it until ${cfg.owner} approves head ${pr.headRefOid}`;
   if (cfg.publishOnMerge && !ownerApprovedHead) return `merging #${pr.number} publishes to production: release holds it until ${cfg.owner} approves head ${pr.headRefOid}`;
   return null;
 }
 
-export const prFields = 'number,url,state,isDraft,baseRefName,headRefOid,labels,reviews,statusCheckRollup,mergeable,mergeStateStatus,body,closingIssuesReferences,autoMergeRequest';
+export const prFields = 'number,url,state,isDraft,baseRefName,headRefOid,labels,reviews,statusCheckRollup,mergeable,mergeStateStatus,body,closingIssuesReferences,autoMergeRequest,author,comments';
 function readPr(repo, number) { return jsonCommand('gh', ['pr', 'view', number, '--repo', repo, '--json', prFields]); }
 function readPolicy(repo, base) {
   const read = endpoint => { try { return jsonCommand('gh', ['api', '--hostname', 'github.com', `repos/${repo}/${endpoint}`]); } catch { return null; } };

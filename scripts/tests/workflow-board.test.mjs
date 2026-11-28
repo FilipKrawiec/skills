@@ -151,6 +151,11 @@ test('a Reviewer thread reply after an approval keeps the approval, a change req
 test('push roles require owner, implementer and reviewer to be distinct', () => {
   assert.doesNotThrow(() => assertDistinctPushRoles({ owner: 'owner', implementer: 'builder', reviewer: 'reviewer' }));
   assert.throws(() => assertDistinctPushRoles({ owner: 'reviewer', implementer: 'builder', reviewer: 'Reviewer' }), /distinct/);
+  // A cloud session delivers as the session account, which may be the owner but never the Reviewer.
+  assert.throws(() => assertDistinctPushRoles({ owner: 'owner', implementer: 'Owner', reviewer: 'reviewer' }), /distinct/);
+  assert.doesNotThrow(() => assertDistinctPushRoles({ owner: 'owner', implementer: 'Owner', reviewer: 'reviewer' }, { cloud: true }));
+  assert.throws(() => assertDistinctPushRoles({ owner: 'owner', implementer: 'Reviewer', reviewer: 'reviewer' }, { cloud: true }), /distinct/);
+  assert.throws(() => assertDistinctPushRoles({ owner: 'reviewer', implementer: 'owner', reviewer: 'Reviewer' }, { cloud: true }), /distinct/);
 });
 
 test('GitHub scope failures are reported without exposing API diagnostics', () => {

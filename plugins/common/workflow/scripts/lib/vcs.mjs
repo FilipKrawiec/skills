@@ -72,6 +72,8 @@ function pushRewroteHistory(branch, head) {
   if (reflog.status !== 0) return false;
   return [...new Set(reflog.stdout.split('\n').filter(Boolean))].slice(0, 200).some(entry => local('merge-base', '--is-ancestor', tip, entry).status === 0);
 }
+// A cloud session's origin is the host's git proxy, not github.com; it must still end at the configured repository.
+const cloudPushRemoteMatches = (remote, repo) => String(remote).replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase().endsWith(`/${repo.toLowerCase()}`);
 export async function push(args) {
   const ownerBootstrap = args.length === 1 && args[0] === '--owner-bootstrap';
   if (args.length && !ownerBootstrap) throw new Error('Usage: push [--owner-bootstrap]');
@@ -79,48 +81,53 @@ export async function push(args) {
   if ((configSource === 'branch bootstrap') !== ownerBootstrap) throw new Error('A first-config push requires --owner-bootstrap; that mode selects the configured owner credential and verifies repository admin permission');
   requireLinkedWorktree();
   const identity = writer(lanes, { ownerBootstrap });
+  // A cloud session pushes through its own credential path, as its own account.
+  const cloud = identity.adapter === 'cloud';
   if (!lanes.repo || !identity.login || !lanes.reviewer) throw new Error('Configure identities.implementer and identities.reviewer; repo comes from origin and Owner from identities.owner');
   const repo = parseRepo(lanes.repo);
   const user = identity.login;
   const reviewer = lanes.reviewer;
   const owner = lanes.owner;
-  assertDistinctPushRoles({ owner, implementer: user, reviewer });
-  if (user.toLowerCase() === repo.split('/')[0].toLowerCase()) throw new Error('Implementer cannot be the repository owner');
+  assertDistinctPushRoles({ owner, implementer: user, reviewer }, { cloud });
+  if (!cloud && user.toLowerCase() === repo.split('/')[0].toLowerCase()) throw new Error('Implementer cannot be the repository owner');
   const branch = git('symbolic-ref', '--quiet', '--short', 'HEAD');
   git('check-ref-format', '--branch', branch);
   const defaultBranch = baseRef.slice('refs/remotes/origin/'.length);
   if (lanes.base != null && lanes.base !== defaultBranch) throw new Error('Configured base differs from the verified default branch; role authority is unavailable');
   if (branch === defaultBranch || branch === (lanes.base || 'main') || branch === 'master') throw new Error('Refusing to push a default branch');
   const remote = git('remote', 'get-url', '--push', 'origin');
-  if (!githubPushRemoteMatches(remote, repo)) throw new Error('origin push URL must match lanes.repo on github.com');
+  if (!(cloud ? cloudPushRemoteMatches(remote, repo) : githubPushRemoteMatches(remote, repo))) throw new Error(`origin push URL must match lanes.repo${cloud ? '' : ' on github.com'}`);
   // Git runs in the actual worktree. Refuse configuration that could redirect
   // the explicit destination or add an unverified authorization header.
   const configArgs = { cwd: root, encoding: 'utf8', env: cleanEnvironment() };
-  const headers = spawnSync('git', ['config', '--get-regexp', '^(http\\..*extraheader|http\\.extraheader)$'], configArgs);
-  if (headers.error || ![0, 1].includes(headers.status) || headers.status === 0) throw new Error('Git authorization header may change the verified push');
-  const rewrites = spawnSync('git', ['config', '--null', '--get-regexp', '^url\\..*\\.(insteadof|pushinsteadof)$'], configArgs);
-  if (rewrites.error || ![0, 1].includes(rewrites.status)) throw new Error('Cannot inspect Git URL rewrites');
-  const destination = `https://github.com/${repo}.git`;
-  for (const entry of rewrites.stdout.split('\0').filter(Boolean)) {
-    const separator = entry.indexOf('\n');
-    if (separator < 0) throw new Error('Cannot inspect Git URL rewrites');
-    const prefix = entry.slice(separator + 1);
-    if (prefix && destination.startsWith(prefix)) throw new Error('Git URL rewrite may change the verified push');
+  // The cloud proxy is configured through exactly these settings, so only the Mac refuses them.
+  if (!cloud) {
+    const headers = spawnSync('git', ['config', '--get-regexp', '^(http\\..*extraheader|http\\.extraheader)$'], configArgs);
+    if (headers.error || ![0, 1].includes(headers.status) || headers.status === 0) throw new Error('Git authorization header may change the verified push');
+    const rewrites = spawnSync('git', ['config', '--null', '--get-regexp', '^url\\..*\\.(insteadof|pushinsteadof)$'], configArgs);
+    if (rewrites.error || ![0, 1].includes(rewrites.status)) throw new Error('Cannot inspect Git URL rewrites');
+    const destination = `https://github.com/${repo}.git`;
+    for (const entry of rewrites.stdout.split('\0').filter(Boolean)) {
+      const separator = entry.indexOf('\n');
+      if (separator < 0) throw new Error('Cannot inspect Git URL rewrites');
+      const prefix = entry.slice(separator + 1);
+      if (prefix && destination.startsWith(prefix)) throw new Error('Git URL rewrite may change the verified push');
+    }
   }
   const { token, actor, env } = identity.pushCredential(root);
-  const metadataEnv = { ...env, GH_TOKEN: token };
+  const metadataEnv = token ? { ...env, GH_TOKEN: token } : env;
   const metadata = jsonCommand('gh', ['api', '--hostname', 'github.com', `repos/${repo}`], { cwd: root, env: metadataEnv });
   if (owner == null) {
     if (metadata.owner?.type !== 'User' || typeof metadata.owner?.login !== 'string' || metadata.owner.login.toLowerCase() !== repo.split('/')[0].toLowerCase()) throw new Error('Organization repositories require an explicit trusted owner');
     owner = metadata.owner.login;
   }
-  assertDistinctPushRoles({ owner, implementer: user, reviewer });
+  assertDistinctPushRoles({ owner, implementer: user, reviewer }, { cloud });
   identity.assertAuthority(root, repo, actor, metadataEnv);
-  if (user.toLowerCase() === owner.toLowerCase()) throw new Error('Implementer cannot be the owner');
+  if (!cloud && user.toLowerCase() === owner.toLowerCase()) throw new Error('Implementer cannot be the owner');
   if (metadata.default_branch !== defaultBranch) throw new Error('Fetched origin/HEAD does not match GitHub default branch; refresh origin');
   const remoteBase = jsonCommand('gh', ['api', '--hostname', 'github.com', `repos/${repo}/branches/${encodeURIComponent(defaultBranch)}`], { cwd: root, env: metadataEnv });
   if (!/^[0-9a-f]{40,64}$/i.test(remoteBase?.commit?.sha || '') || git('rev-parse', baseRef) !== remoteBase.commit.sha) throw new Error('Fetched base is stale or unverifiable; refresh origin before pushing');
-  const pulls = jsonCommand('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--head', branch, '--limit', '100', '--json', 'number,autoMergeRequest'], { cwd: root, env: { ...env, GH_TOKEN: token } });
+  const pulls = jsonCommand('gh', ['pr', 'list', '--repo', repo, '--state', 'open', '--head', branch, '--limit', '100', '--json', 'number,autoMergeRequest'], { cwd: root, env: metadataEnv });
   if (!Array.isArray(pulls)) throw new Error('Cannot determine open PR auto-merge state');
   if (pulls.some(pr => pr.autoMergeRequest != null)) throw new Error('Open PR has auto-merge enabled; disable it before pushing');
   if (pulls.length >= 100) throw new Error('Open PR list may be incomplete; cannot check auto-merge safely');
@@ -130,22 +137,28 @@ export async function push(args) {
   const tracked = spawnSync('git', ['rev-parse', '--verify', '--quiet', trackingRef], { cwd: root, env, encoding: 'utf8' });
   if (tracked.status !== 0 && tracked.status !== 1) throw new Error('Cannot read the remote tracking ref');
   const oldTracking = tracked.status === 0 ? tracked.stdout.trim() : '0'.repeat(head.length);
+  // The Mac pushes from an isolated bare repository with a one-shot askpass credential; a cloud session pushes from its own checkout through the session's credential path.
   const helper = fileURLToPath(new URL('../git-askpass.mjs', import.meta.url));
-  const hook = run('git', ['rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'], { cwd: root, env });
-  const temporary = mkdtempSync(join(tmpdir(), 'workflow-push-'));
-  const pushEnv = { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_ASKPASS: helper, GIT_TERMINAL_PROMPT: '0', WORKFLOW_IMPLEMENTER: actor, WORKFLOW_PRE_PUSH_HOOK: hook, WORKFLOW_PUSH_WORKTREE: root };
-  if (env.GIT_CONFIG_GLOBAL !== undefined) pushEnv.WORKFLOW_HOOK_CONFIG_GLOBAL = env.GIT_CONFIG_GLOBAL;
-  if (env.GIT_CONFIG_NOSYSTEM !== undefined) pushEnv.WORKFLOW_HOOK_CONFIG_NOSYSTEM = env.GIT_CONFIG_NOSYSTEM;
+  const hook = cloud ? null : run('git', ['rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-push'], { cwd: root, env });
+  const temporary = cloud ? null : mkdtempSync(join(tmpdir(), 'workflow-push-'));
+  const pushEnv = cloud ? { ...env, GIT_TERMINAL_PROMPT: '0' } : { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_ASKPASS: helper, GIT_TERMINAL_PROMPT: '0', WORKFLOW_IMPLEMENTER: actor, WORKFLOW_PRE_PUSH_HOOK: hook, WORKFLOW_PUSH_WORKTREE: root };
+  if (!cloud && env.GIT_CONFIG_GLOBAL !== undefined) pushEnv.WORKFLOW_HOOK_CONFIG_GLOBAL = env.GIT_CONFIG_GLOBAL;
+  if (!cloud && env.GIT_CONFIG_NOSYSTEM !== undefined) pushEnv.WORKFLOW_HOOK_CONFIG_NOSYSTEM = env.GIT_CONFIG_NOSYSTEM;
   try {
-    run('git', ['init', '--bare', '--quiet', temporary], { cwd: root, env: pushEnv });
-    writeFileSync(join(temporary, 'objects', 'info', 'alternates'), `${join(common, 'objects')}\n`);
-    if (existsSync(join(common, 'shallow'))) copyFileSync(join(common, 'shallow'), join(temporary, 'shallow'));
-    const wrapper = join(temporary, 'hooks', 'pre-push');
-    copyFileSync(fileURLToPath(new URL('../push-hook.mjs', import.meta.url)), wrapper);
-    chmodSync(wrapper, 0o755);
+    let pushArgs;
+    if (cloud) pushArgs = ['push', '--no-follow-tags', '--recurse-submodules=no', remote, `${head}:refs/heads/${branch}`];
+    else {
+      run('git', ['init', '--bare', '--quiet', temporary], { cwd: root, env: pushEnv });
+      writeFileSync(join(temporary, 'objects', 'info', 'alternates'), `${join(common, 'objects')}\n`);
+      if (existsSync(join(common, 'shallow'))) copyFileSync(join(common, 'shallow'), join(temporary, 'shallow'));
+      const wrapper = join(temporary, 'hooks', 'pre-push');
+      copyFileSync(fileURLToPath(new URL('../push-hook.mjs', import.meta.url)), wrapper);
+      chmodSync(wrapper, 0o755);
+      pushArgs = [`--git-dir=${temporary}`, `--work-tree=${root}`, '-c', 'credential.helper=', '-c', 'http.extraHeader=', '-c', 'push.pushOption=', 'push', '--no-follow-tags', '--recurse-submodules=no', `https://github.com/${repo}.git`, `${head}:refs/heads/${branch}`];
+    }
     const result = await new Promise((resolve, reject) => {
       let stderr = '';
-      const child = spawn('git', [`--git-dir=${temporary}`, `--work-tree=${root}`, '-c', 'credential.helper=', '-c', 'http.extraHeader=', '-c', 'push.pushOption=', 'push', '--no-follow-tags', '--recurse-submodules=no', `https://github.com/${repo}.git`, `${head}:refs/heads/${branch}`], { cwd: root, env: pushEnv, stdio: ['ignore', 'ignore', 'pipe'] });
+      const child = spawn('git', pushArgs, { cwd: root, env: pushEnv, stdio: ['ignore', 'ignore', 'pipe'] });
       child.stderr.on('data', chunk => { if (stderr.length < 65536) stderr += chunk.toString().slice(0, 65536 - stderr.length); });
       child.on('error', reject);
       child.on('close', status => resolve({ status, stderr }));
@@ -164,7 +177,7 @@ export async function push(args) {
     const updated = spawnSync('git', ['update-ref', trackingRef, head, oldTracking], { cwd: root, env, encoding: 'utf8' });
     if (updated.status !== 0) throw new Error('Push succeeded, but the tracking ref changed or could not be updated; fetch origin before retrying');
     console.log(JSON.stringify({ result: 'pushed', actor, repository: repo, branch, head, configSource }));
-  } finally { rmSync(temporary, { recursive: true, force: true }); }
+  } finally { if (temporary) rmSync(temporary, { recursive: true, force: true }); }
 }
 function parseOptions(args) {
   const options = {};

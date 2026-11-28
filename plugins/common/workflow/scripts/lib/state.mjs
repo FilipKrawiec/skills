@@ -3,9 +3,9 @@ import { boardStatus, prLinkedIssues, prRecord, sweepBoard } from './board.mjs';
 import { cachedGithubMetadata, jsonCommand, quotaPolicy } from './core.mjs';
 import { pollSeconds, quotaStatus, sharedRead } from './quota.mjs';
 import { droppedReason, findCycle, readDependencies, splitDependencies } from './dependencies.mjs';
-import { deliveryWriters } from './identity.mjs';
+import { deliveryWriters, isCloudSession } from './identity.mjs';
 import { sessionLogEntries } from './session-log.mjs';
-import { findUsageComment, usageCost, usageSummary } from './usage.mjs';
+import { usageCost, usageEntries, usageSummary } from './usage.mjs';
 import { checkState, failedStates, passedStates, prFields } from './pr.mjs';
 import { bugStats, bugsLine } from './issues.mjs';
 import { ownerPaths } from './codeowners.mjs';
@@ -40,9 +40,10 @@ function nextAction(pr, record, ci, verdict, owner) {
   if (ci === 'pending') return { action: 'wait-ci', actor: 'cli' };
   return { action: 'merge', actor: 'cli' };
 }
-export function prState(pr, lanes) {
+export function prState(pr, lanes, options = {}) {
+  const { cloud = isCloudSession() } = options;
   const labels = (pr.labels || []).map(label => label.name);
-  const record = prRecord({ ...pr, labels: pr.labels || [] }, lanes);
+  const record = prRecord({ ...pr, labels: pr.labels || [] }, lanes, { cloud });
   const ci = ciState(pr.statusCheckRollup);
   const reviewer = (pr.reviews || []).filter(review => review.author?.login?.toLowerCase() === lanes.reviewer?.toLowerCase() && verdictOf(review));
   const atHead = reviewer.filter(review => review.commit?.oid === pr.headRefOid && review.state !== 'DISMISSED');
@@ -50,7 +51,10 @@ export function prState(pr, lanes) {
   const risk = labels.find(label => /^risk:R\d$/.test(label))?.slice(5) || null;
   // In a repo whose merge publishes to production (`github.publishOnMerge`), `release` needs the owner's approval of the head first.
   const held = ownerPaths(lanes.codeowners, (pr.files || []).map(file => file.path).filter(Boolean), lanes.reviewer);
-  const owner = labels.includes('review:owner') ? { needed: true, reason: 'review:owner' }
+  // GitHub refuses the owner's approval of a PR the owner authored (a cloud session delivers as the owner), so the step asks for a recorded decision.
+  const ownerReason = cloud && lanes.owner && pr.author?.login?.toLowerCase() === lanes.owner.toLowerCase()
+    ? `review:owner: you authored this PR, so record your decision on it with a comment that starts <!-- workflow:owner-decision sha=${pr.headRefOid} -->` : 'review:owner';
+  const owner = labels.includes('review:owner') ? { needed: true, reason: ownerReason }
     : held.length ? { needed: true, reason: `code-owner paths only ${lanes.owner || 'the owner'} can approve: ${held.slice(0, 10).join(', ')}${held.length > 10 ? `, and ${held.length - 10} more` : ''}` }
       : lanes.publishOnMerge ? { needed: true, reason: 'merge publishes to production: invoke release' } : { needed: false };
   // A round is one blocking-or-hand-off verdict; the approval posted in the same round and a split never add one.
@@ -92,12 +96,13 @@ function prUsage(repo, numbers, lanes, read) {
 }
 // Rows from the usage comment, plus the per-session log records whose session that comment does not already carry.
 function prUsageEntries(repo, numbers, lanes, read) {
+  const writers = deliveryWriters(lanes, { account: () => read(['api', 'user']) });
   return numbers.flatMap(n => {
     try {
       const comments = read(['api', '--paginate', '--slurp', `repos/${repo}/issues/${n}/comments?per_page=100`]).flat();
-      const entries = findUsageComment(comments, deliveryWriters(lanes))?.entries || [];
+      const entries = usageEntries(comments, writers);
       const keys = new Set(entries.map(entry => entry.key));
-      return [...entries, ...sessionLogEntries(comments, deliveryWriters(lanes)).filter(entry => !keys.has(entry.key))];
+      return [...entries, ...sessionLogEntries(comments, writers).filter(entry => !keys.has(entry.key))];
     } catch { return []; }
   });
 }
