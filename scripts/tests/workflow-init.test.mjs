@@ -55,6 +55,7 @@ function fixture(t) {
     labelNames: () => world.labels,
     board: () => world.board,
     safetyFacts: () => world.facts,
+    requireUserOwner: () => { if (world.repo.owner.type !== 'User') throw new Error('The repository owner is not a user account; set identities.owner in .agents/config.json to the Owner login'); },
   };
   return { dir, root, settings, calls, lines, io, world };
 }
@@ -174,7 +175,7 @@ test('step 3: a job for each configured required check must exist and run on eve
 test('step 3 reads the required check names from the base config, not from init', t => {
   const f = fixture(t);
   mkdirSync(join(f.root, '.agents'));
-  writeFileSync(join(f.root, '.agents/config.json'), JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer' }, github: { requiredChecks: ['build', 'lint'] }, steps: { test: ['make', 'check'] } }));
+  writeFileSync(join(f.root, '.agents/config.json'), JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer', owner: 'acme' }, github: { requiredChecks: ['build', 'lint'] }, steps: { test: ['make', 'check'] } }));
   const { failed } = initCommand(['--settings', f.settings], f.io);
   assert.equal(failed.step, 3);
   assert.match(output(f), /build/);
@@ -183,6 +184,19 @@ test('step 3 reads the required check names from the base config, not from init'
   f.world.facts.policy.checks = ['build', 'lint'];
   f.world.facts.policy.strictChecks = ['build', 'lint'];
   assert.equal(initCommand(['--settings', f.settings], f.io).failed, null);
+});
+
+test('step 3 loads the base config as config() does: an organisation repository with no identities.owner is an agent step', t => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, '.agents'));
+  writeFileSync(join(f.root, '.agents/config.json'), JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer' }, steps: { test: ['make', 'check'] } }));
+  const { failed } = initCommand(['--settings', f.settings], f.io);
+  assert.equal(failed.step, 3);
+  assert.equal(failed.who, 'agent');
+  assert.match(output(f), /identities\.owner/);
+  assert.ok(!output(f).includes('setup complete'));
+  f.world.repo = { private: true, owner: { type: 'User', login: 'acme' } };
+  assert.equal(initCommand(['--settings', f.settings], f.io).failed, null, 'a personal repository owner stands in for the owner');
 });
 
 test('step 4: missing labels are an agent step naming the labels command', t => {

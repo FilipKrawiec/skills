@@ -3,8 +3,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertDistinctPushRoles, cachedGithubMetadata, codeownersRolesFrom, git, githubRepoFromRemote, jsonCommand, validConfigShape, workflowDefaults, workflowLabels } from './core.mjs';
+import { assertDistinctPushRoles, cachedGithubMetadata, git, githubRepoFromRemote, jsonCommand, lanesFrom, requireUserRepositoryOwner, validConfigShape, workflowLabels } from './core.mjs';
 import { boardFindings } from './board.mjs';
+import { roleLogins } from './identity.mjs';
 import { role, safetyFacts, safetyFindings } from '../safety.mjs';
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'workflow.mjs');
@@ -171,6 +172,7 @@ const defaultIo = {
   labelNames: repo => jsonCommand('gh', ['label', 'list', '--repo', repo, '--limit', '1000', '--json', 'name']).map(label => label.name),
   board: defaultBoard,
   safetyFacts,
+  requireUserOwner: requireUserRepositoryOwner,
 };
 
 // A small reader for the parts of a GitHub workflow file the required-check step needs: the trigger and each job's name, needs and if.
@@ -335,29 +337,29 @@ export function initCommand(args, io = {}) {
       const problems = [];
       const todo = [];
       const configText = env.baseFile('.agents/config.json', base);
-      let baseConfig = null;
+      const codeownersText = env.baseFile('.github/CODEOWNERS', base);
+      let raw = null;
       if (configText == null) { problems.push(`.agents/config.json is not on ${base}`); todo.push('merge .agents/config.json'); }
       else {
-        try { baseConfig = JSON.parse(configText); } catch {}
-        if (!validConfigShape(baseConfig)) { baseConfig = null; problems.push(`.agents/config.json on ${base} is not a version 1 workflow config`); todo.push('fix .agents/config.json'); }
+        try { raw = JSON.parse(configText); } catch {}
+        if (!validConfigShape(raw)) { raw = null; problems.push(`.agents/config.json on ${base} is not a version 1 workflow config`); todo.push('fix .agents/config.json'); }
       }
-      const ids = baseConfig?.identities || {};
-      if (baseConfig && ![ids.implementer, ids.reviewer].every(value => typeof value === 'string' && login.test(value))) { problems.push(`.agents/config.json on ${base} lacks identities.implementer or identities.reviewer`); todo.push('name identities.implementer and identities.reviewer in .agents/config.json'); }
-      const codeownersText = env.baseFile('.github/CODEOWNERS', base);
       if (codeownersText == null) { problems.push(`.github/CODEOWNERS is not on ${base}`); todo.push('merge .github/CODEOWNERS'); }
-      else {
+      let lanes;
+      if (raw && codeownersText != null) {
         try {
-          const roles = codeownersRolesFrom(codeownersText, repo, ids.owner);
-          if (ids.reviewer && roles.defaultReviewer.toLowerCase() !== ids.reviewer.toLowerCase()) throw new Error(`the default owner @${roles.defaultReviewer} is not identities.reviewer ${ids.reviewer}`);
-        } catch (error) { problems.push(`.github/CODEOWNERS on ${base}: ${error.message}`); todo.push(`edit .github/CODEOWNERS so \`* @${reviewer}\` is the only default owner`); }
+          // The same lanes every drive command builds from the base files.
+          lanes = lanesFrom(raw, { repo, base, codeownersText, requireUserOwner: env.requireUserOwner });
+          if (![roleLogins(lanes).implementer, lanes.reviewer].every(value => typeof value === 'string' && login.test(value))) throw new Error('identities.implementer and identities.reviewer must name GitHub logins');
+        } catch (error) { lanes = undefined; problems.push(`base config and CODEOWNERS: ${error.message}`); todo.push('fix .agents/config.json and .github/CODEOWNERS (name identities.owner for an organisation repository)'); }
       }
       if (problems.length) return fail('agent', `${[...new Set(todo)].join(' and ')} through a pull request to the default branch (the first PR for them needs the owner's approval), then rerun init`, problems);
-      const requiredChecks = baseConfig.github?.requiredChecks ?? workflowDefaults.github.requiredChecks;
+      const { requiredChecks } = lanes;
       if (!Array.isArray(requiredChecks) || !requiredChecks.length || !requiredChecks.every(name => typeof name === 'string' && name.trim())) return fail('agent', 'set github.requiredChecks in .agents/config.json to a non-empty list of check names, through a pull request, then rerun init', ['github.requiredChecks is not a non-empty list of names']);
       const workflows = env.baseWorkflows(base);
       const jobProblems = requiredChecks.flatMap(check => requiredCheckProblems(check, workflows));
       if (jobProblems.length) return fail('agent', 'add or fix the base workflow job for each required check so it runs on every pull request (no paths filter on pull_request, if: always() when it has needs), through a pull request, then rerun init', jobProblems);
-      cfg = { repo, base, owner: ids.owner || repoOwner, implementer: ids.implementer, reviewer: ids.reviewer, requiredChecks, releaseAppId: baseConfig.github?.releaseAppId };
+      cfg = lanes;
       return { note: `checks: ${requiredChecks.join(', ')}` };
     }],
     ['labels', () => {
