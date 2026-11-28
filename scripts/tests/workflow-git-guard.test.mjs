@@ -48,3 +48,20 @@ test('git guard blocks plain commits only in repositories with workflow config',
   }
   assert.equal(runGuard(join(root, 'plain'), `cd "${spaced}" && git commit -m x`).status, 2);
 });
+
+test('git guard allows plain commit, push and merge in a cloud session and still blocks them on the Mac', t => {
+  const root = mkdtempSync(join(tmpdir(), 'git-guard-cloud-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['init', '-q', join(root, 'governed')]).status, 0);
+  mkdirSync(join(root, 'governed', '.agents'));
+  writeFileSync(join(root, 'governed', '.agents', 'config.json'), '{}');
+  const cloud = { ...process.env, CLAUDE_CODE_REMOTE: 'true' };
+  const mac = { ...process.env, CLAUDE_CODE_REMOTE: '' };
+  const guarded = (env, command) => spawnSync(process.execPath, [guard], { input: JSON.stringify({ cwd: join(root, 'governed'), tool_input: { command } }), encoding: 'utf8', env }).status;
+  for (const command of ['git commit -m x', 'git push -u origin b', 'git merge origin/main']) {
+    assert.equal(guarded(cloud, command), 0, `cloud ${command}`);
+    assert.equal(guarded(mac, command), 2, `mac ${command}`);
+  }
+  assert.equal(blockedGitSubcommand('git commit -m x', join(root, 'governed'), () => true, { CLAUDE_CODE_REMOTE: 'true' }), null);
+  assert.equal(blockedGitSubcommand('git commit -m x', join(root, 'governed'), () => true, {}), 'commit');
+});

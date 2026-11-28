@@ -801,6 +801,9 @@ function gatherPacketFacts({ repo, lanes, gh, threads, issue, pr, tree, round })
 }
 export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
   const repo = lanes.repo;
+  // The account this process writes as, and every account whose workflow markers count: the session account joins in a cloud session.
+  const delivery = () => writer(lanes, { account: () => gh(['api', 'user']) });
+  const writers = () => deliveryWriters(lanes, { account: () => gh(['api', 'user']) });
   const trees = () => parseWorktreeList(git('worktree', 'list', '--porcelain'));
   const openIssues = () => gh(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', '200', '--json', 'number,labels,body,author']);
   const inboxApi = () => ({
@@ -934,7 +937,7 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
       };
     },
     // Drive posts as the implementer identity, so only its comments count as assessments.
-    assessment: (issue, pr) => latestAssessment(gh(['api', '--paginate', '--slurp', `repos/${repo}/issues/${pr ? pr.number : issue.number}/comments?per_page=100`]).flat(), deliveryWriters(lanes)),
+    assessment: (issue, pr) => latestAssessment(gh(['api', '--paginate', '--slurp', `repos/${repo}/issues/${pr ? pr.number : issue.number}/comments?per_page=100`]).flat(), writers()),
     noteTakeover: (number, held, now) => {
       if (!number) return;
       const body = join(workflowScratch(), `drive-${number}-takeover.md`);
@@ -953,7 +956,7 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
     start: (issue, prBranch) => {
       try { ensureWorkflowLabels(repo); } catch { /* labels may already exist */ }
       // The issue's risk label stays as the owner set it: it is the floor, never drive's estimate.
-      const assignee = writer(lanes).login;
+      const assignee = delivery().login;
       run('gh', ['issue', 'edit', String(issue.number), '--repo', repo, '--add-label', 'state:started', ...(assignee ? ['--add-assignee', assignee] : [])]);
       const root = trees()[0].path; const branch = prBranch || slugBranch(issue); const path = join(root, '.worktrees', branch);
       git('fetch', '--quiet', 'origin');
@@ -1006,10 +1009,10 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
       // The host returns a subagent's answer without usage: complete the row from its transcript, priced by delivery.rates.
       const parsed = sessionUsage(parseUsageLine(hb.usage), sessionId, { rates: lanes.delivery?.rates });
       const key = sessionId ? `session-${sessionId}` : createHash('sha1').update([pr.number, pr.headRefOid, role, hb.status, hb.usage, hb.note, hb.commit].join('\0')).digest('hex').slice(0, 12);
-      recordUsage({ repo, pr: pr.number, author: deliveryWriters(lanes), entry: usageEntry({ role, host: parsed?.host, model: parsed?.model, effort: parsed?.effort, plugin: parsed?.plugin, usage: parsed?.usage, key }) }, { gh });
-      if (sessionId) collectSession({ repo, pr: pr.number, author: deliveryWriters(lanes), session: { id: sessionId, role, status: hb.status || hb.risk, usage: hb.usage } });
+      recordUsage({ repo, pr: pr.number, author: delivery().login, writers: writers(), entry: usageEntry({ role, host: parsed?.host, model: parsed?.model, effort: parsed?.effort, plugin: parsed?.plugin, usage: parsed?.usage, key }) }, { gh });
+      if (sessionId) collectSession({ repo, pr: pr.number, author: delivery().login, writers: writers(), session: { id: sessionId, role, status: hb.status || hb.risk, usage: hb.usage } });
     },
-    orchestratorLog: (n, outcome) => collectOrchestrator({ repo, number: n, findPr: number => io.pr(number), author: deliveryWriters(lanes), outcome }),
+    orchestratorLog: (n, outcome) => collectOrchestrator({ repo, number: n, findPr: number => io.pr(number), author: delivery().login, writers: writers(), outcome }),
     packetFacts(context) { return gatherPacketFacts({ repo, lanes, gh, threads: pr => this.reviewThreads(pr), ...context }); },
     reviewSession: (pr, tree) => {
       const root = tree?.path || git('rev-parse', '--show-toplevel');

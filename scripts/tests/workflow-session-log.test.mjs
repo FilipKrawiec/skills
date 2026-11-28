@@ -165,3 +165,50 @@ test('the gh adapter reads comments and writes a secret gist through the bot, ne
   assert.equal(body.public, false);
   assert.deepEqual(calls.at(-1).args.slice(0, 4), ['api', '--method', 'POST', 'gists']);
 });
+
+test('in a cloud session status totals a session log by the implementer and one by the owner, and ignores a stranger third', () => {
+  const owner = fakeGithub();
+  collect(owner, { '/p/sess-2.jsonl': transcript('ok') }, { session: { ...session, id: 'sess-2' }, author: 'owner' });
+  const mine = fakeGithub();
+  collect(mine, { '/p/sess-1.jsonl': transcript('ok') });
+  const stranger = fakeGithub();
+  collect(stranger, { '/p/sess-3.jsonl': transcript('ok') }, { session: { ...session, id: 'sess-3' }, author: 'stranger' });
+  const comments = [
+    ...mine.state.comments.map(comment => ({ ...comment, id: 1, user: { login: 'bot' } })),
+    ...owner.state.comments.map(comment => ({ ...comment, id: 2, user: { login: 'Owner' } })),
+    ...stranger.state.comments.map(comment => ({ ...comment, id: 3, user: { login: 'stranger' } })),
+  ];
+  assert.deepEqual(sessionLogEntries(comments, new Set(['bot', 'owner'])).map(entry => entry.key), ['session-sess-1', 'session-sess-2']);
+  const read = args => {
+    const path = args.at(-1);
+    if (args[0] === 'api' && args[1] === 'user') return { login: 'Owner', id: 7 };
+    if (path.endsWith('/issues/7')) return { pull_request: {}, number: 7 };
+    if (path.includes('/issues/7/comments')) return [comments];
+    return [];
+  };
+  const lines = [];
+  const log = console.log; console.log = text => lines.push(text);
+  process.env.CLAUDE_CODE_REMOTE = 'true';
+  try { statusCommand(['7'], { repo: 'o/r', implementer: 'bot', reviewer: 'rev' }, read, () => ({ number: 7, state: 'OPEN', isDraft: true, labels: [], headRefOid: 'a'.repeat(40), reviews: [], statusCheckRollup: [], commits: [], closingIssuesReferences: [] })); } catch { /* the PR facts are faked thinly */ } finally { console.log = log; delete process.env.CLAUDE_CODE_REMOTE; }
+  const sessions = JSON.parse(lines[0]).usage.reduce((sum, row) => sum + row.sessions, 0);
+  assert.equal(sessions, 2, 'two writers count, the stranger does not');
+});
+
+test('a session one writer already collected is never collected again by the other', () => {
+  const github = fakeGithub();
+  assert.deepEqual(collect(github, { '/p/sess-1.jsonl': transcript('ok') }), { collected: 'implementer-1-sess-1.jsonl' });
+  github.state.comments.forEach(comment => { comment.user = { login: 'bot' }; });
+  const before = [...github.state.calls];
+  const again = collectSession({ repo: 'o/r', pr: 7, author: 'Owner', writers: new Set(['bot', 'owner']), session, github, store: store({ '/p/sess-1.jsonl': transcript('ok') }), logDirectory: logs(), env: {} });
+  assert.deepEqual(again, { skipped: 'collected' });
+  assert.deepEqual(github.state.calls, before, 'nothing was uploaded or commented a second time');
+});
+
+test('collecting as the owner never reuses or patches the implementer comment or gist', () => {
+  const github = fakeGithub();
+  collect(github, { '/p/sess-1.jsonl': transcript('ok') });
+  github.state.comments.forEach(comment => { comment.user = { login: 'bot' }; });
+  github.state.calls.length = 0;
+  collectSession({ repo: 'o/r', pr: 7, author: 'owner', writers: new Set(['bot', 'owner']), session: { ...session, id: 'sess-2' }, github, store: store({ '/p/sess-2.jsonl': transcript('ok') }), logDirectory: logs(), env: {} });
+  assert.deepEqual(github.state.calls, ['gist', 'comment'], 'a new gist and a new comment, nothing patched or added to the other account\'s gist');
+});

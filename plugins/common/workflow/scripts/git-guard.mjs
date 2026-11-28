@@ -6,12 +6,15 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { isCloudSession } from './lib/identity.mjs';
 
 const GLOBAL_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 
 // With a cwd, follows `cd <dir>` and `git -C <dir>` and blocks only where the target checkout is governed;
 // a target it cannot resolve (a shell variable, `-`, a directory that does not exist) is judged by the directory it last knew.
-export function blockedGitSubcommand(command, cwd = null, isGoverned = governed) {
+// A Claude cloud session commits and pushes as the session's own account, which is the identity delivery needs, so plain git is allowed there.
+export function blockedGitSubcommand(command, cwd = null, isGoverned = governed, env = process.env) {
+  if (isCloudSession(env)) return null;
   let dir = cwd;
   const target = (from, path) => {
     if (path.includes('$') || path === '-') return from;

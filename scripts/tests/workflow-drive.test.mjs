@@ -331,6 +331,18 @@ test('risk: an assessment comment carries its risk, head and the files it saw, a
   assert.deepEqual(latestAssessment(comments, new Set(['builder'])), record, 'a set of one writer reads like one author');
 });
 
+test('risk: the newest assessment across both delivery writers wins and a stranger\'s never counts', () => {
+  const record = { risk: 'R1', assessed: 'R1', floor: null, head, paths: [], reason: 'local' };
+  const comments = [
+    { user: { login: 'builder' }, body: assessmentComment({ ...record, risk: 'R1' }) },
+    { user: { login: 'Owner' }, body: assessmentComment({ ...record, risk: 'R2', assessed: 'R2' }) },
+    { user: { login: 'mallory' }, body: assessmentComment({ ...record, risk: 'R0', assessed: 'R0' }) },
+  ];
+  assert.equal(latestAssessment(comments, new Set(['builder', 'owner'])).risk, 'R2', 'the owner\'s newer comment beats the implementer\'s older one');
+  assert.equal(latestAssessment([comments[1], comments[0], comments[2]], new Set(['builder', 'owner'])).risk, 'R1', 'order decides, not the author');
+  assert.equal(latestAssessment(comments, new Set(['builder'])).risk, 'R1');
+});
+
 test('drive: one diff assessment and one reviewer session deliver a clean PR', () => {
   const repo = fakeRepo({ issues: { 3: issue() } });
   const launches = [];

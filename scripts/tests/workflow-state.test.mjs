@@ -377,3 +377,15 @@ test('notBefore is the latest of a stated date and the blockers merge time plus 
   assert.equal(notBefore('<!-- workflow:wait-days 7 -->', []), null, 'no merge time, no date');
   assert.equal(notBefore('<!-- workflow:wait-days 7 --><!-- workflow:not-before 2026-12-25T00:00:00Z -->', deps), '2026-12-25T00:00:00.000Z');
 });
+
+test('a cloud owner-authored review:owner PR prompts the owner for a recorded decision on its head, and merges once it is recorded', () => {
+  const owned = extra => prState(pr({ author: { login: 'owner' }, labels: [{ name: 'review:owner' }], reviews: [review('owner', 'APPROVED')], comments: [], ...extra }), lanes, { cloud: true }).next;
+  const prompt = owned();
+  assert.deepEqual([prompt.action, prompt.actor], ['owner-review', 'owner']);
+  assert.match(prompt.reason, new RegExp(`<!-- workflow:owner-decision sha=${head} -->`), 'the owner step names the marker and the head to record');
+  const decided = { author: { login: 'owner' }, body: `<!-- workflow:owner-decision sha=${head} -->`, includesCreatedEdit: false };
+  assert.equal(owned({ comments: [decided] }).action, 'merge');
+  assert.equal(owned({ comments: [{ ...decided, includesCreatedEdit: true }] }).action, 'owner-review', 'an edit withdraws the decision');
+  assert.equal(prState(pr({ author: { login: 'owner' }, labels: [{ name: 'review:owner' }], reviews: [review('owner', 'APPROVED')], comments: [decided] }), lanes, { cloud: false }).next.reason, 'review:owner', 'on the Mac the owner approves on GitHub and the reason is unchanged');
+  assert.equal(prState(pr({ author: { login: 'builder' }, labels: [{ name: 'review:owner' }], reviews: [review('owner', 'APPROVED')], comments: [decided] }), lanes, { cloud: true }).next.reason, 'review:owner', 'a PR the implementer authored needs the owner\'s own approval');
+});
