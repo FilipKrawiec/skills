@@ -2,11 +2,11 @@ import test from 'node:test';
 import './support/host-stubs.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasStandingApproval, initCommand, mergeAutoMode } from '../../plugins/common/workflow/scripts/lib/init.mjs';
+import { hasStandingApproval, initCommand, mergeAutoMode, requiredCheckProblems } from '../../plugins/common/workflow/scripts/lib/init.mjs';
 import { workflowLabels } from '../../plugins/common/workflow/scripts/lib/core.mjs';
 import { boardStatusNames } from '../../plugins/common/workflow/scripts/lib/board.mjs';
 
@@ -25,26 +25,33 @@ const healthyFacts = () => ({
   policy: { reviews: [1, true, true, true], checks: ['verify'], strictChecks: ['verify'], linearHistory: true, conversationResolution: true, forcePushesBlocked: true, deletionsBlocked: true, enforceAdmins: false },
 });
 
+const baseConfig = JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer', owner: 'acme' }, steps: { test: ['make', 'check'] } });
 // Every GitHub and Git read goes through a fake `io` port over `f.world`; a test changes the world between runs.
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'init-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const calls = [];
   const lines = [];
+  const trees = [];
+  const commits = [];
+  const pulls = [];
   const settings = join(dir, 'home', 'settings.json');
   const root = join(dir, 'repo');
   mkdirSync(root, { recursive: true });
   const world = {
-    mirror: true, files: {}, orgPlan: 'team', repo: { private: true, owner: { type: 'Organization', login: 'acme' } },
+    files: { '.agents/config.json': baseConfig, '.github/CODEOWNERS': '* @acme-reviewer\n' }, orgPlan: 'team', repo: { private: true, owner: { type: 'Organization', login: 'acme' } },
     roles: { 'acme-builder': 'write', 'acme-reviewer': 'write' }, labels: Object.keys(workflowLabels), board: goodBoard(),
     workflows: [{ path: '.github/workflows/ci.yml', text: verifyWorkflow }], facts: healthyFacts(), settingsOk: undefined,
   };
   const io = {
     root: () => root, remote: () => 'git@github.com:acme/widgets.git', settingsPath: () => settings,
     runCli: (_root, args) => { calls.push(args.join(' ')); return { ok: true, text: '' }; },
+    worktree: ({ branch, base }) => { const path = join(dir, 'trees', branch); mkdirSync(path, { recursive: true }); trees.push({ branch, base, path }); return path; },
+    commit: input => { commits.push(input); },
+    openPullRequest: input => { pulls.push(input); return 'https://github.com/acme/widgets/pull/1'; },
     log: line => lines.push(line),
     baseBranch: () => 'main',
-    baseFile: path => world.files[path] ?? (world.mirror && existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null),
+    baseFile: path => world.files[path] ?? null,
     baseWorkflows: () => world.workflows,
     github: endpoint => {
       if (endpoint === 'repos/acme/widgets') return world.repo;
@@ -57,7 +64,7 @@ function fixture(t) {
     safetyFacts: () => world.facts,
     requireUserOwner: () => { if (world.repo.owner.type !== 'User') throw new Error('The repository owner is not a user account; set identities.owner in .agents/config.json to the Owner login'); },
   };
-  return { dir, root, settings, calls, lines, io, world };
+  return { dir, root, settings, calls, lines, io, world, trees, commits, pulls };
 }
 const args = ['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer', '--test', 'make check'];
 const output = f => f.lines.join('\n');
@@ -124,21 +131,87 @@ test('step 2: the implementer, Reviewer and owner must be distinct accounts', t 
   assert.match(output(f), /distinct/);
 });
 
-test('step 3: config and CODEOWNERS missing on base are an agent step to merge them', t => {
+const bare = f => { f.world.files = {}; f.world.workflows = []; };
+const bootstrapped = f => Object.fromEntries(readdirSync(join(f.trees[0].path, '.'), { recursive: true }).filter(name => existsSync(join(f.trees[0].path, name)) && statSync(join(f.trees[0].path, name)).isFile()).map(name => [name, readFileSync(join(f.trees[0].path, name), 'utf8')]));
+
+test('step 3: with no config on base, init prepares the bootstrap branch and pull request with no bot credential', t => {
   const f = fixture(t);
-  f.world.mirror = false;
+  bare(f);
+  const { failed } = initCommand(args, f.io);
+  assert.equal(failed.step, 3);
+  assert.equal(failed.who, 'owner');
+  assert.match(failed.todo, /merge .*https:\/\/github\.com\/acme\/widgets\/pull\/1.* rerun init/);
+  assert.equal(f.trees.length, 1, 'one linked worktree');
+  assert.deepEqual([f.trees[0].branch, f.trees[0].base], ['init-bootstrap', 'main']);
+  const files = bootstrapped(f);
+  assert.deepEqual(Object.keys(files).sort(), ['.agents/config.json', '.github/CODEOWNERS', '.github/workflows/required-check.yml']);
+  const config = JSON.parse(files['.agents/config.json']);
+  assert.deepEqual([config.identities.owner, config.identities.implementer, config.steps.test], ['acme', 'acme-builder', ['make', 'check']]);
+  assert.equal(files['.github/CODEOWNERS'], '* @acme-reviewer\n');
+  assert.deepEqual(requiredCheckProblems('verify', [{ path: '.github/workflows/required-check.yml', text: files['.github/workflows/required-check.yml'] }]), [], 'the gate job runs on every pull request');
+  assert.match(files['.github/workflows/required-check.yml'], /run: make check/);
+  assert.equal(existsSync(join(f.root, '.agents')), false, 'the main checkout is untouched');
+  assert.equal(existsSync(join(f.root, '.github')), false);
+  assert.equal(f.commits.length, 1);
+  assert.deepEqual(f.commits[0].lanes, { owner: 'acme', implementer: 'acme-builder', reviewer: 'acme-reviewer' });
+  assert.deepEqual(f.commits[0].paths.sort(), Object.keys(files).sort());
+  assert.deepEqual(f.calls, ['push --owner-bootstrap'], 'the push is the owner-bootstrap push, not the implementer one');
+  assert.deepEqual([f.pulls[0].base, f.pulls[0].branch], ['main', 'init-bootstrap']);
+  assert.ok(!f.lines.some(line => /^ok 4\//.test(line)), 'labels, board, settings and protection wait for the merge');
+});
+
+test('step 3: the gate job is named for the first required check and an existing gate needs no template', t => {
+  const f = fixture(t);
+  bare(f);
+  mkdirSync(join(f.root, '.agents'));
+  writeFileSync(join(f.root, '.agents/config.json'), JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer', owner: 'acme' }, github: { requiredChecks: ['ci'] }, steps: { test: ['make', 'check'] } }));
+  initCommand(['--settings', f.settings], f.io);
+  const gate = bootstrapped(f)['.github/workflows/required-check.yml'];
+  assert.match(gate, /name: "ci"/);
+  assert.deepEqual(requiredCheckProblems('ci', [{ path: 'g.yml', text: gate }]), []);
+  const h = fixture(t);
+  bare(h);
+  h.world.workflows = [{ path: '.github/workflows/ci.yml', text: verifyWorkflow }];
+  initCommand(args, h.io);
+  assert.deepEqual(Object.keys(bootstrapped(h)).sort(), ['.agents/config.json', '.github/CODEOWNERS'], 'a base workflow already runs verify on every pull request');
+});
+
+test('step 3: more than one required check and no gate job writes no template and names the step for the owner', t => {
+  const f = fixture(t);
+  bare(f);
+  mkdirSync(join(f.root, '.agents'));
+  writeFileSync(join(f.root, '.agents/config.json'), JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer', owner: 'acme' }, github: { requiredChecks: ['build', 'lint'] }, steps: { test: ['make', 'check'] } }));
+  const { failed } = initCommand(['--settings', f.settings], f.io);
+  assert.equal(failed.step, 3);
+  assert.equal(failed.who, 'owner');
+  assert.match(failed.todo, /build, lint/);
+  assert.deepEqual([f.trees.length, f.commits.length, f.pulls.length, f.calls.length], [0, 0, 0, 0], 'nothing is prepared and nothing is guessed');
+});
+
+test('step 3: a dry run reports the bootstrap and prepares nothing', t => {
+  const f = fixture(t);
+  bare(f);
+  const { failed } = initCommand([...args, '--dry-run'], f.io);
+  assert.equal(failed.step, 3);
+  assert.deepEqual([f.trees.length, f.commits.length, f.pulls.length, f.calls.length], [0, 0, 0, 0]);
+  assert.ok(f.lines.some(line => line.startsWith('would prepare')));
+});
+
+test('step 3: config on base but CODEOWNERS missing stays an agent step', t => {
+  const f = fixture(t);
+  delete f.world.files['.github/CODEOWNERS'];
   const { failed } = initCommand(args, f.io);
   assert.equal(failed.step, 3);
   assert.equal(failed.who, 'agent');
-  assert.match(failed.todo, /\.agents\/config\.json/);
-  assert.match(failed.todo, /\.github\/CODEOWNERS/);
-  assert.equal(readFileSync(join(f.root, '.github/CODEOWNERS'), 'utf8'), '* @acme-reviewer\n');
+  assert.match(failed.todo, /CODEOWNERS/);
+  assert.equal(f.trees.length, 0);
 });
 
 test('step 3: a CODEOWNERS that does not name the Reviewer alone fails and is left untouched', t => {
   const f = fixture(t);
   mkdirSync(join(f.root, '.github'));
   writeFileSync(join(f.root, '.github/CODEOWNERS'), '* @someone\n');
+  f.world.files['.github/CODEOWNERS'] = '* @someone\n';
   const { failed } = initCommand(args, f.io);
   assert.equal(readFileSync(join(f.root, '.github/CODEOWNERS'), 'utf8'), '* @someone\n');
   assert.equal(failed.step, 3);
@@ -175,7 +248,8 @@ test('step 3: a job for each configured required check must exist and run on eve
 test('step 3 reads the required check names from the base config, not from init', t => {
   const f = fixture(t);
   mkdirSync(join(f.root, '.agents'));
-  writeFileSync(join(f.root, '.agents/config.json'), JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer', owner: 'acme' }, github: { requiredChecks: ['build', 'lint'] }, steps: { test: ['make', 'check'] } }));
+  f.world.files['.agents/config.json'] = JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer', owner: 'acme' }, github: { requiredChecks: ['build', 'lint'] }, steps: { test: ['make', 'check'] } });
+  writeFileSync(join(f.root, '.agents/config.json'), f.world.files['.agents/config.json']);
   const { failed } = initCommand(['--settings', f.settings], f.io);
   assert.equal(failed.step, 3);
   assert.match(output(f), /build/);
@@ -189,7 +263,8 @@ test('step 3 reads the required check names from the base config, not from init'
 test('step 3 loads the base config as config() does: an organisation repository with no identities.owner is an agent step', t => {
   const f = fixture(t);
   mkdirSync(join(f.root, '.agents'));
-  writeFileSync(join(f.root, '.agents/config.json'), JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer' }, steps: { test: ['make', 'check'] } }));
+  f.world.files['.agents/config.json'] = JSON.stringify({ version: 1, identities: { implementer: 'acme-builder', reviewer: 'acme-reviewer' }, steps: { test: ['make', 'check'] } });
+  writeFileSync(join(f.root, '.agents/config.json'), f.world.files['.agents/config.json']);
   const { failed } = initCommand(['--settings', f.settings], f.io);
   assert.equal(failed.step, 3);
   assert.equal(failed.who, 'agent');
@@ -282,13 +357,14 @@ test('a rerun re-checks from step 1 with no stored progress and resumes at the f
 
 test('dry run changes nothing and installs nothing', t => {
   const f = fixture(t);
+  bare(f);
   const { failed } = initCommand([...args, '--dry-run', '--runner'], f.io);
   assert.equal(existsSync(f.settings), false);
   assert.equal(existsSync(join(f.root, '.agents')), false);
   assert.equal(existsSync(join(f.root, '.github')), false);
   assert.equal(existsSync(join(f.root, 'justfile')), false);
   assert.deepEqual(f.calls, []);
-  assert.ok(f.lines.some(line => line.startsWith('would write')));
+  assert.ok(f.lines.some(line => line.startsWith('would prepare')));
   assert.equal(failed.step, 3, 'config and CODEOWNERS are not on base yet');
 });
 
@@ -324,41 +400,47 @@ test('a second run changes nothing', t => {
   assert.equal(merged.autoMode.allow.length, 2);
 });
 
-test('writes an all-Claude config and a Reviewer-only CODEOWNERS in a bare repo', t => {
+test('the bootstrap config is all-Claude and the CODEOWNERS Reviewer-only', t => {
   const f = fixture(t);
+  bare(f);
   initCommand(args, f.io);
-  const config = JSON.parse(readFileSync(join(f.root, '.agents/config.json'), 'utf8'));
+  const files = bootstrapped(f);
+  const config = JSON.parse(files['.agents/config.json']);
   assert.equal(config.identities.owner, 'acme');
   assert.equal(config.delivery.orchestrator, 'claude');
   assert.equal(config.delivery.roles.implementer.model, 'sonnet');
   for (const name of ['reviewer', 'planner', 'devops', 'improver', 'freshImplementer']) assert.deepEqual(config.delivery.roles[name], { host: 'claude', model: 'opus' });
-  assert.equal(readFileSync(join(f.root, '.github/CODEOWNERS'), 'utf8'), '* @acme-reviewer\n');
+  assert.equal(files['.github/CODEOWNERS'], '* @acme-reviewer\n');
 });
 
-test('leaves an existing config untouched and reports it', t => {
+test('an existing config in the checkout is carried into the bootstrap branch untouched', t => {
   const f = fixture(t);
+  bare(f);
   mkdirSync(join(f.root, '.agents'));
-  const own = '{"version":1,"identities":{"implementer":"acme-builder","reviewer":"acme-reviewer"}}';
+  const own = '{"version":1,"identities":{"implementer":"acme-builder","reviewer":"acme-reviewer","owner":"acme"},"steps":{"test":["make","check"]}}';
   writeFileSync(join(f.root, '.agents/config.json'), own);
   initCommand(['--settings', f.settings], f.io);
+  assert.equal(bootstrapped(f)['.agents/config.json'], own);
   assert.equal(readFileSync(join(f.root, '.agents/config.json'), 'utf8'), own);
-  assert.ok(f.lines.some(line => line.includes('left untouched') && line.includes('config.json')));
 });
 
-test('takes the test command from the project, or stops before writing anything', t => {
+test('takes the test command from the project, or stops before preparing anything', t => {
   const f = fixture(t);
-  const bare = ['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer'];
-  assert.throws(() => initCommand(bare, f.io), /--test/);
+  bare(f);
+  const noTest = ['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer'];
+  assert.throws(() => initCommand(noTest, f.io), /--test/);
   assert.equal(existsSync(f.settings), false);
+  assert.equal(f.trees.length, 0);
   writeFileSync(join(f.root, 'package.json'), '{"scripts":{"test":"x"}}');
-  initCommand(bare, f.io);
-  assert.deepEqual(JSON.parse(readFileSync(join(f.root, '.agents/config.json'), 'utf8')).steps.test, ['npm', 'test']);
+  initCommand(noTest, f.io);
+  assert.deepEqual(JSON.parse(bootstrapped(f)['.agents/config.json']).steps.test, ['npm', 'test']);
 });
 
 test('an explicit --test command is split into argv', t => {
   const f = fixture(t);
+  bare(f);
   initCommand(args, f.io);
-  assert.deepEqual(JSON.parse(readFileSync(join(f.root, '.agents/config.json'), 'utf8')).steps.test, ['make', 'check']);
+  assert.deepEqual(JSON.parse(bootstrapped(f)['.agents/config.json']).steps.test, ['make', 'check']);
 });
 
 test('init turns on marketplace auto-update, keeps other marketplaces, and verifies it on rerun', t => {

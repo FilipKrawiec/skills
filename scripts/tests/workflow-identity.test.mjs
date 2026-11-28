@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deliveryWriters, isCloudSession, roleLogins, writer, writerSet } from '../../plugins/common/workflow/scripts/lib/identity.mjs';
 import { boardStatusNames } from '../../plugins/common/workflow/scripts/lib/board.mjs';
@@ -22,6 +23,25 @@ test('the owner-bootstrap adapter borrows the configured owner credential and ke
   assert.equal(bootstrap.adapter, 'owner-bootstrap');
   assert.equal(bootstrap.credentialLogin, 'Owner');
   assert.equal(bootstrap.login, 'Builder');
+});
+
+test('the owner-bootstrap commit identity is the owner and asks for no implementer token', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'identity-gh-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, 'asked.log');
+  mkdirSync(join(dir, 'bin'));
+  // A fake gh: it answers for the owner and records every account asked for.
+  writeFileSync(join(dir, 'bin', 'gh'), `#!/bin/sh\necho "$@" >> '${log}'\ncase "$*" in\n  *"auth token"*) echo "token-for-owner" ;;\n  *"users/Owner"*) echo '{"id":77}' ;;\n  *) exit 1 ;;\nesac\n`);
+  chmodSync(join(dir, 'bin', 'gh'), 0o755);
+  const saved = process.env.PATH;
+  process.env.PATH = `${join(dir, 'bin')}${delimiter}${saved}`;
+  t.after(() => { process.env.PATH = saved; });
+  const env = writer(lanes, { ownerBootstrap: true }).commitEnv(dir);
+  assert.equal(env.GIT_AUTHOR_NAME, 'Owner');
+  assert.equal(env.GIT_COMMITTER_EMAIL, '77+Owner@users.noreply.github.com');
+  const asked = readFileSync(log, 'utf8');
+  assert.ok(asked.includes('--user Owner'));
+  assert.ok(!asked.includes('Builder'), 'the implementer bot credential is never read');
 });
 
 test('the writer rejects an actor other than the configured implementer', () => {
