@@ -108,6 +108,23 @@ export function assertDistinctPushRoles({ owner, implementer, reviewer }, { clou
     throw new Error('Configure distinct implementer, reviewer and owner accounts in trusted roles');
   }
 }
+// The lanes a trusted base yields from its parsed config (or null) and CODEOWNERS text; throws what `config()` throws. `init` calls it on the same base files.
+export function lanesFrom(raw, { repo, base, codeownersText, requireUserOwner = requireUserRepositoryOwner }) {
+  // Other top-level keys, such as the removed watcher's block, are ignored, so older configs still load.
+  const lanes = raw ? { ...raw.github, ...raw.identities, steps: validateWorkflowSteps(raw.steps || {}), delivery: raw.delivery } : { steps: {} };
+  lanes.repo = repo;
+  lanes.base = base;
+  lanes.requiredChecks ??= workflowDefaults.github.requiredChecks;
+  const roles = codeownersRolesFrom(codeownersText, lanes.repo, raw?.identities?.owner);
+  const { owner, defaultReviewer } = roles;
+  lanes.owner = owner;
+  if (roles.ownerInferred && raw) requireUserOwner(lanes.repo);
+  lanes.codeowners = roles.contents;
+  if (lanes.reviewer != null && (typeof lanes.reviewer !== 'string' || !/^[A-Za-z0-9-]+$/.test(lanes.reviewer))) throw new Error('identities.reviewer must be a GitHub login');
+  if (!defaultReviewer) throw new Error('The trusted .github/CODEOWNERS must name exactly one user for the default Reviewer');
+  if (lanes.reviewer && lanes.reviewer.toLowerCase() !== defaultReviewer.toLowerCase()) throw new Error('identities.reviewer must match the default .github/CODEOWNERS reviewer');
+  return lanes;
+}
 export function config(requireLanes = true, allowBootstrap = false, allowBootstrapBranchOwner = false) {
   const root = git('rev-parse', '--show-toplevel');
   let baseRef;
@@ -136,20 +153,7 @@ export function config(requireLanes = true, allowBootstrap = false, allowBootstr
   if (raw && source === 'branch bootstrap' && !allowBootstrapBranchOwner && Object.hasOwn(raw.identities || {}, 'owner')) {
     throw new Error('A branch config may set identities.owner only for push --owner-bootstrap; merge it to base first');
   }
-  // Other top-level keys, such as the removed watcher's block, are ignored, so older configs still load.
-  const lanes = raw ? { ...raw.github, ...raw.identities, steps: validateWorkflowSteps(raw.steps || {}), delivery: raw.delivery } : { steps: {} };
-  const remote = git('remote', 'get-url', 'origin');
-  lanes.repo = githubRepoFromRemote(remote);
-  lanes.base = baseRef.slice('refs/remotes/origin/'.length);
-  lanes.requiredChecks ??= workflowDefaults.github.requiredChecks;
-  const roles = codeownersRolesFrom(codeownersContents(baseRef), lanes.repo, raw?.identities?.owner);
-  const { owner, defaultReviewer } = roles;
-  lanes.owner = owner;
-  if (roles.ownerInferred && raw) requireUserRepositoryOwner(lanes.repo);
-  lanes.codeowners = roles.contents;
-  if (lanes.reviewer != null && (typeof lanes.reviewer !== 'string' || !/^[A-Za-z0-9-]+$/.test(lanes.reviewer))) throw new Error('identities.reviewer must be a GitHub login');
-  if (!defaultReviewer) throw new Error('The trusted .github/CODEOWNERS must name exactly one user for the default Reviewer');
-  if (lanes.reviewer && lanes.reviewer.toLowerCase() !== defaultReviewer.toLowerCase()) throw new Error('identities.reviewer must match the default .github/CODEOWNERS reviewer');
+  const lanes = lanesFrom(raw, { repo: githubRepoFromRemote(git('remote', 'get-url', 'origin')), base: baseRef.slice('refs/remotes/origin/'.length), codeownersText: codeownersContents(baseRef) });
   // The commit the configuration came from, so an instruction can name it.
   lanes.configCommit = configPath ? git('rev-parse', configPath.startsWith('HEAD:') ? 'HEAD' : baseRef) : undefined;
   return { root, lanes, baseRef, configSource: source, configAvailable: Boolean(configPath) };
@@ -169,7 +173,7 @@ function codeownersContents(baseRef) {
   catch { throw new Error('The trusted base must contain .github/CODEOWNERS to identify review roles'); }
 }
 // An organization has no user login; only a personal repository owner can stand in for the Owner.
-function requireUserRepositoryOwner(repo) {
+export function requireUserRepositoryOwner(repo) {
   let type;
   try { type = gh(['api', `repos/${repo}`]).owner?.type; } catch { throw new Error('Cannot verify the repository owner is a user account; set identities.owner in .agents/config.json'); }
   if (type !== 'User') throw new Error('The repository owner is not a user account; set identities.owner in .agents/config.json to the Owner login');

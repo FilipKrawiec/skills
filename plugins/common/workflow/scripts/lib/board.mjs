@@ -121,6 +121,28 @@ export function boardMetadata(cfg, project = cfg.project, refresh = false) {
 }
 // The board's Status columns, by the key the CLI takes.
 export const boardStatusNames = { BACKLOG: 'Backlog', TODO: 'Todo', PROGRESS: 'In progress', BLOCKED: 'Blocked', REVIEW: 'Review', DONE: 'Done' };
+// The board's Priority options and default views, as skills/deliver/references/setup.md lists them.
+export const boardPriorityOptions = ['P0', 'P1', 'P2'];
+export const boardViews = [
+  { name: 'Epics', layout: 'TABLE_LAYOUT', filter: 'label:"type:epic" -status:Done' },
+  { name: 'Board', layout: 'BOARD_LAYOUT', filter: '-label:"type:epic"' },
+];
+// What a board lacks, from its read shape { statuses, priority, views: [{ name, layout, filter }] }; an empty list means it is set up.
+export function boardFindings(board) {
+  const squash = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+  const problems = [];
+  const lacking = (have, want) => want.filter(name => !have.includes(name));
+  const noStatus = lacking(board.statuses || [], Object.values(boardStatusNames));
+  if (noStatus.length) problems.push(`Status options missing: ${noStatus.join(', ')}`);
+  const noPriority = lacking(board.priority || [], boardPriorityOptions);
+  if (noPriority.length) problems.push(`Priority options missing: ${noPriority.join(', ')}`);
+  for (const want of boardViews) {
+    const view = (board.views || []).find(item => item.name === want.name);
+    if (!view) problems.push(`view ${want.name} is missing (${want.layout}, filter ${want.filter})`);
+    else if (view.layout !== want.layout || squash(view.filter) !== want.filter) problems.push(`view ${want.name} is ${view.layout} with filter '${squash(view.filter)}', want ${want.layout} with filter '${want.filter}'`);
+  }
+  return problems;
+}
 // Moves an issue's card to a Status column; a closed issue always goes to Done. `silent` skips a missing board, card or
 // option and a token without project scope instead of failing.
 export function boardStatus(cfg, issue, value, silent = false) {
