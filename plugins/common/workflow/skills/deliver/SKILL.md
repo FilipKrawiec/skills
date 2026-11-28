@@ -55,6 +55,8 @@ Read [implementer.md](references/implementer.md); a drive brief names its absolu
 
 ## Setup
 
+The agent runs `workflow.mjs init`, a guided, live-checked walk that stops at the first failing step and names who acts; the runner installs only with `init --runner`.
+
 [setup.md](references/setup.md), [epic-closure.md](references/epic-closure.md), [baselines.md](references/baselines.md), [runner.md](references/runner.md).
 
 ## Output

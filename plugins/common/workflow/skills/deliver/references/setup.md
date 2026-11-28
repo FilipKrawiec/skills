@@ -1,6 +1,6 @@
 # Setting up a repository for drive
 
-Run `node <this-skill-directory>/../../scripts/workflow.mjs init` once, as the owner, in the project (`--dry-run` previews; add `--implementer LOGIN --reviewer LOGIN` and `--test "COMMAND"` when no config exists and no justfile or npm test is found). It merges the standing-approval `autoMode` into user-level agent settings, enables marketplace auto-update, writes a missing config and Reviewer-only CODEOWNERS, runs `labels ensure` and `safety check`, and lists failures. `--library PATH` adds a `design-system-gate` recipe failing a raw React `<button>`, `<input>`, `<select>` or Flutter Material widget outside it; add it to `verify`.
+The agent runs `node <this-skill-directory>/../../scripts/workflow.mjs init` and walks the owner through each owner step it names. It checks live, in order: plan, accounts, config, CODEOWNERS and a base job per `github.requiredChecks` name on every pull request, labels, board, repository settings, branch protection, agent settings. It stops at the first failure, names who acts (command or settings link) and resumes on rerun. `--dry-run` changes nothing; `--implementer`, `--reviewer`, `--test` seed a config; `--library PATH` adds a gate; `--runner` installs the runner ([runner.md](runner.md)).
 
 ## Configuration: `.agents/config.json`
 

@@ -80,10 +80,11 @@ function apply(cfg, base) {
     } });
   } else console.log(`skipped: create ${implementer} and ${reviewer}, then apply again for collaborators and reviews`);
 }
-function role(repo, login) {
+// 'write', 'admin', 'invited, not yet accepted' or 'none'; an admin is named so a caller can refuse it.
+export function role(repo, login) {
   try {
     const permission = api(repo, `collaborators/${login}/permission`).role_name;
-    if (permission === 'write') return permission;
+    if (permission === 'write' || permission === 'admin') return permission;
   } catch {}
   try {
     const invitations = api(repo, 'invitations');
@@ -123,7 +124,7 @@ export function effectiveBranchPolicy(protection, rules) {
   };
 }
 // What `check` reads from GitHub: one object of raw answers, so the findings below need no network.
-function safetyFacts(cfg, base) {
+export function safetyFacts(cfg, base) {
   const repo = cfg.repo;
   const { implementer, reviewer } = roleLogins(cfg);
   const branchRules = optionalApi(repo, `rules/branches/${encodeURIComponent(base)}?per_page=100`) || [];

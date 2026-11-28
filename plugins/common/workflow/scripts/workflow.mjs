@@ -74,9 +74,9 @@ const help = `Usage:
   node workflow.mjs project [--root DIR] [--strict-git] [TASK]
   node workflow.mjs release [auto|patch|minor|major] [--message TEXT] [--dry-run] [--root DIR]
   node workflow.mjs safety check|apply
-  node workflow.mjs init [--dry-run] [--settings FILE] [--implementer LOGIN] [--reviewer LOGIN] [--owner LOGIN] [--test COMMAND]
+  node workflow.mjs init [--dry-run] [--runner] [--settings FILE] [--implementer LOGIN] [--reviewer LOGIN] [--owner LOGIN] [--test COMMAND] [--library PATH]
 
-init is run once by the owner in a project: it merges the autoMode standing owner approval into ~/.claude/settings.json (backup .bak, idempotent), writes a missing .agents/config.json and .github/CODEOWNERS, runs labels ensure and safety check, and lists what it could not do.
+init is the guided setup of a project: it checks, live and in order, the plan, the implementer and Reviewer accounts, config, CODEOWNERS and the required-check workflow jobs on base, labels, the board, repository settings, branch protection and the agent settings (it writes a missing .agents/config.json and .github/CODEOWNERS and merges the autoMode standing owner approval into ~/.claude/settings.json, backup .bak, idempotent). It stops at the first failing step, says what to do and who does it, and a rerun resumes there; --dry-run changes nothing; the runner is installed, and its justfile recipes written, only with --runner.
 push reads implementer and Reviewer from the fetched default branch's .agents/config.json and derives Owner from identities.owner, else a user repository owner, else fails. For first-config bootstrap only (--owner-bootstrap), it reads identities.owner from the committed branch config.
 Owner is identities.owner from .agents/config.json, else the personal repository owner (organization repositories must set identities.owner); CODEOWNERS never names it.
 Auto-merge checks are not atomic with push; do not change auto-merge concurrently. Push isolates Git configuration and runs the installed pre-push hook; hooks can invoke the same user's credential tools.
@@ -208,7 +208,7 @@ async function execute(command, args) {
   else if (command === 'manifests') manifestsCommand(args);
   else if (command === 'project') projectVerify(args);
   else if (command === 'release') process.exitCode = releaseCommand(args);
-  else if (command === 'init') initCommand(args);
+  else if (command === 'init') { if (initCommand(args).failed) process.exitCode = 1; }
   else if (command === 'safety') { const { lanes } = config(); process.exitCode = safetyCommand(args, lanes); }
   else throw new Error('Invalid command; use --help');
 }
