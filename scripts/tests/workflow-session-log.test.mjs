@@ -136,6 +136,9 @@ test('status totals usage by role and model from the per-session records', () =>
   const comments = github.state.comments.map(comment => ({ ...comment, user: { login: 'bot' } }));
   assert.equal(parseSessionLogs(comments, 'bot').length, 1);
   assert.equal(parseSessionLogs(comments, 'someone-else').length, 0);
+  assert.equal(parseSessionLogs(comments, new Set(['bot'])).length, 1, 'a set of one writer reads like one author');
+  assert.equal(parseSessionLogs(comments, new Set(['someone-else'])).length, 0);
+  assert.equal(sessionLogEntries(comments, new Set(['bot']))[0].key, 'session-sess-1');
   assert.equal(sessionLogEntries(comments, 'bot')[0].key, 'session-sess-1');
   const read = args => {
     const path = args.at(-1);

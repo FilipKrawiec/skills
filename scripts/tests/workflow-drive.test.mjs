@@ -328,6 +328,7 @@ test('risk: an assessment comment carries its risk, head and the files it saw, a
   const comments = [{ user: { login: 'builder' }, body: assessmentComment({ ...record, risk: 'R1', floor: null }) }, { user: { login: 'builder' }, body }, { user: { login: 'mallory' }, body: assessmentComment({ ...record, risk: 'R0' }) }];
   assert.deepEqual(latestAssessment(comments, 'builder'), record);
   assert.equal(latestAssessment([{ user: { login: 'builder' }, body: 'plain' }], 'builder'), null);
+  assert.deepEqual(latestAssessment(comments, new Set(['builder'])), record, 'a set of one writer reads like one author');
 });
 
 test('drive: one diff assessment and one reviewer session deliver a clean PR', () => {

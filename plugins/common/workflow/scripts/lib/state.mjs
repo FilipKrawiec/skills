@@ -3,6 +3,7 @@ import { boardStatus, prLinkedIssues, prRecord, sweepBoard } from './board.mjs';
 import { cachedGithubMetadata, jsonCommand, quotaPolicy } from './core.mjs';
 import { pollSeconds, quotaStatus, sharedRead } from './quota.mjs';
 import { droppedReason, findCycle, readDependencies, splitDependencies } from './dependencies.mjs';
+import { deliveryWriters } from './identity.mjs';
 import { sessionLogEntries } from './session-log.mjs';
 import { findUsageComment, usageCost, usageSummary } from './usage.mjs';
 import { checkState, failedStates, passedStates, prFields } from './pr.mjs';
@@ -94,9 +95,9 @@ function prUsageEntries(repo, numbers, lanes, read) {
   return numbers.flatMap(n => {
     try {
       const comments = read(['api', '--paginate', '--slurp', `repos/${repo}/issues/${n}/comments?per_page=100`]).flat();
-      const entries = findUsageComment(comments, lanes.implementer)?.entries || [];
+      const entries = findUsageComment(comments, deliveryWriters(lanes))?.entries || [];
       const keys = new Set(entries.map(entry => entry.key));
-      return [...entries, ...sessionLogEntries(comments, lanes.implementer).filter(entry => !keys.has(entry.key))];
+      return [...entries, ...sessionLogEntries(comments, deliveryWriters(lanes)).filter(entry => !keys.has(entry.key))];
     } catch { return []; }
   });
 }

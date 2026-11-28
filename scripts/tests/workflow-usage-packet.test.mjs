@@ -92,6 +92,8 @@ test('recordUsage creates the comment, then updates it, ignores a repeated key a
   assert.equal(writes.length, 2, 'the same key is not recorded twice');
   assert.equal(findUsageComment(store, 'builder').entries.length, 2);
   assert.equal(findUsageComment(store, 'someone-else'), null, 'a stranger comment with the marker is not counted');
+  assert.equal(findUsageComment(store, new Set(['builder'])).entries.length, 2, 'a set of one writer reads like one author');
+  assert.equal(findUsageComment(store, new Set(['someone-else'])), null);
   const original = console.error; console.error = () => {};
   try { assert.equal(recordUsage({ repo: 'acme/app', pr: 5, entry: first }, { gh: () => { throw new Error('network'); }, write }), false); } finally { console.error = original; }
 });

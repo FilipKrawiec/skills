@@ -1,4 +1,5 @@
 import { gh, githubMetadataPath, jsonCommand, missingProjectScope, readThroughLocalCache, run, workflowDefaults } from './core.mjs';
+import { deliveryWriters } from './identity.mjs';
 import { sharedRead } from './quota.mjs';
 
 // Issue and PR facts `drive`, `status`, `pr` and the issue commands read from GitHub, and the board's Status column.
@@ -37,7 +38,7 @@ export function pathsWithinScope(paths, scope) {
     return root && (path === root || path.startsWith(`${root}/`));
   }));
 }
-function workflowLogins(cfg) { return new Set([cfg.implementer, cfg.reviewer].filter(Boolean).map(login => login.toLowerCase())); }
+function workflowLogins(cfg) { return new Set([...deliveryWriters(cfg), cfg.reviewer?.toLowerCase()].filter(Boolean)); }
 // A review carrying the `agent-review` marker is a verdict; an unmarked COMMENTED review from a workflow identity is a
 // thread reply; any other review is someone's input.
 function reviewKind(review, cfg) {
@@ -106,10 +107,12 @@ export function boardMetadata(cfg, project = cfg.project, refresh = false) {
   const cached = read(refresh);
   return cached.number === project.number && cached.statusFieldId ? cached : read(true);
 }
+// The board's Status columns, by the key the CLI takes.
+export const boardStatusNames = { BACKLOG: 'Backlog', TODO: 'Todo', PROGRESS: 'In progress', BLOCKED: 'Blocked', REVIEW: 'Review', DONE: 'Done' };
 // Moves an issue's card to a Status column; a closed issue always goes to Done. `silent` skips a missing board, card or
 // option and a token without project scope instead of failing.
 export function boardStatus(cfg, issue, value, silent = false) {
-  const statusNames = { BACKLOG: 'Backlog', TODO: 'Todo', PROGRESS: 'In progress', BLOCKED: 'Blocked', REVIEW: 'Review', DONE: 'Done' };
+  const statusNames = boardStatusNames;
   const target = statusNames[value];
   const project = cfg.project;
   if (!target || !project?.number) {
