@@ -20,6 +20,10 @@ Set implementer and Reviewer identities in `.agents/config.json`; configure `.gi
 
 Use fresh native contexts for judgment and existing authorized credentials for posting. Keep the implementer from reviewer authority by assignment. Verify `gh api user --jq .login` matches the Reviewer without printing tokens. Push HTTPS; production credentials stay behind native controls.
 
+## Cloud delivery and the Mac Reviewer
+
+A cloud agent session delivers as the account behind its proxied credential (the owner's, never the Reviewer's); the Reviewer still runs on the owner's Mac and its approval of the latest push plus the required checks merges. No Actions, secrets or runners are added. Rules and the owner-authored PR decision: [cloud-delivery.md](cloud-delivery.md).
+
 ## Base protection
 
 Each project owner configures `.github/CODEOWNERS` and branch protection or an active branch ruleset. Require code-owner review, latest-push approval, stale-review dismissal, named checks, resolved threads and linear history; disable force pushes and deletion and inspect bypasses. The Reviewer is the sole code owner; the owner keeps admin override and gets a merge notice on policy paths. GitHub accepts any one owner when a rule lists multiple; it does not require each. Automated review remains separate from native code-owner approval. If protection or ownership is unclear, keep merge disabled and continue preparation.
@@ -30,7 +34,7 @@ Each project owner configures `.github/CODEOWNERS` and branch protection or an a
 - Actions token read-only; Actions cannot approve PRs.
 - No repository secrets; deployment secrets belong in protected environments.
 - Production requires the owner's exact approval of test release and destination: an owner-published release on an existing `v*` test release tag, or environment approval with the owner as required reviewer. Branch/tag restrictions alone never grant production authority.
-- Restrict `v*` and `rc/*` tag creation, updates and deletion to admins and the versioning automation: a dedicated app whose key lives in an environment only the base branch deploys. Never let GitHub Actions bypass: its bypass serves every workflow run, a branch's included. The test environment deploys release candidates from the base branch and test channels take `v*` test release tags. At most one app may bypass, and the ruleset has no exclusions. With `RELEASE_APP_ID` set, `check` accepts only that app and `apply` includes it when it creates the ruleset. Tag deployment policies stay within `v*` or `rc/*` (no `/` past the prefix, no `**`).
+- Restrict `v*` and `rc/*` tag creation, updates and deletion to admins and the versioning automation; never let GitHub Actions bypass. Details: [release-tags.md](release-tags.md).
 
 ## CODEOWNERS gate
 

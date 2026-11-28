@@ -158,13 +158,30 @@ export function findUsageComment(comments = [], writers) {
   }
   return null;
 }
+// Every entry in the usage comments `writers` wrote, merged in comment order and de-duplicated by `key`: a cloud-built PR holds one
+// comment per delivery account. A stranger's comment never counts.
+export function usageEntries(comments = [], writers) {
+  const trusted = writerSet(writers);
+  const seen = new Set();
+  const merged = [];
+  for (const comment of comments) {
+    if (!isWriter(trusted, comment.user?.login ?? comment.author?.login)) continue;
+    for (const entry of parseUsageComment(comment.body) || []) {
+      if (entry.key) { if (seen.has(entry.key)) continue; seen.add(entry.key); }
+      merged.push(entry);
+    }
+  }
+  return merged;
+}
 // Adds one entry to the PR's usage comment, creating it on the first session. Never throws: usage must not block a step.
-export function recordUsage({ repo, pr, author, entry }, { gh = args => jsonCommand('gh', args), write = args => run('gh', args) } = {}) {
+// `author` is the one account this process writes as: only its own comment is found and edited. `writers` (default: `author`) are
+// the accounts whose entries count as already recorded.
+export function recordUsage({ repo, pr, author, writers = author, entry }, { gh = args => jsonCommand('gh', args), write = args => run('gh', args) } = {}) {
   try {
     const comments = gh(['api', '--paginate', '--slurp', `repos/${repo}/issues/${pr}/comments?per_page=100`]).flat();
     const found = findUsageComment(comments, author);
     const entries = found?.entries || [];
-    if (entry.key && entries.some(existing => existing.key === entry.key)) return true;
+    if (entry.key && usageEntries(comments, writers).some(existing => existing.key === entry.key)) return true;
     const body = usageComment([...entries, entry]);
     if (found) write(['api', '--method', 'PATCH', `repos/${repo}/issues/comments/${found.id}`, '-f', `body=${body}`]);
     else write(['api', '--method', 'POST', `repos/${repo}/issues/${pr}/comments`, '-f', `body=${body}`]);

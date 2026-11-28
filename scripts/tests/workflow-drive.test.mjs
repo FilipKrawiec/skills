@@ -331,6 +331,18 @@ test('risk: an assessment comment carries its risk, head and the files it saw, a
   assert.deepEqual(latestAssessment(comments, new Set(['builder'])), record, 'a set of one writer reads like one author');
 });
 
+test('risk: the newest assessment across both delivery writers wins and a stranger\'s never counts', () => {
+  const record = { risk: 'R1', assessed: 'R1', floor: null, head, paths: [], reason: 'local' };
+  const comments = [
+    { user: { login: 'builder' }, body: assessmentComment({ ...record, risk: 'R1' }) },
+    { user: { login: 'Owner' }, body: assessmentComment({ ...record, risk: 'R2', assessed: 'R2' }) },
+    { user: { login: 'mallory' }, body: assessmentComment({ ...record, risk: 'R0', assessed: 'R0' }) },
+  ];
+  assert.equal(latestAssessment(comments, new Set(['builder', 'owner'])).risk, 'R2', 'the owner\'s newer comment beats the implementer\'s older one');
+  assert.equal(latestAssessment([comments[1], comments[0], comments[2]], new Set(['builder', 'owner'])).risk, 'R1', 'order decides, not the author');
+  assert.equal(latestAssessment(comments, new Set(['builder'])).risk, 'R1');
+});
+
 test('drive: one diff assessment and one reviewer session deliver a clean PR', () => {
   const repo = fakeRepo({ issues: { 3: issue() } });
   const launches = [];
@@ -2971,6 +2983,14 @@ test('designState: none without a note, pending until the Reviewer rules, the ne
   const forged = { author: 'stranger', body: designNote.body };
   assert.equal(designState([forged], 'reviewer', trustedLogins(lanes)), 'none', 'a stranger\'s note is not a note');
   assert.equal(designState([designNote, verdict('approved'), forged], 'reviewer', trustedLogins(lanes)), 'approved', 'a stranger\'s note does not reset the gate');
+});
+
+test('designState: a verdict or comment that only quotes the note marker is not a note', () => {
+  const quoting = (value, author = 'reviewer') => ({ author, body: `<!-- workflow:design-gate verdict=${value} -->\nPost it as a new \`${designNoteMarker}\` comment.` });
+  assert.equal(designState([designNote, quoting('changes')], 'reviewer'), 'changes', 'a changes verdict quoting the marker still rules');
+  assert.equal(designState([designNote, quoting('approved')], 'reviewer'), 'approved');
+  assert.equal(designState([{ author: 'builder', body: `see ${designNoteMarker} above` }], 'reviewer'), 'none', 'a mention is not a note');
+  assert.equal(designState([{ author: 'builder', body: `\n  ${designNote.body}` }], 'reviewer'), 'pending', 'leading whitespace is allowed');
 });
 
 test('an approved epic with no slices goes to the planner for a design note, never straight to slicing', () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deliveryWriters, roleLogins, writer, writerSet } from '../../plugins/common/workflow/scripts/lib/identity.mjs';
+import { deliveryWriters, isCloudSession, roleLogins, writer, writerSet } from '../../plugins/common/workflow/scripts/lib/identity.mjs';
 import { boardStatusNames } from '../../plugins/common/workflow/scripts/lib/board.mjs';
 import { safetyFindings } from '../../plugins/common/workflow/scripts/safety.mjs';
 
@@ -28,6 +28,43 @@ test('the writer rejects an actor other than the configured implementer', () => 
   assert.doesNotThrow(() => writer(lanes).assertAuthenticated('builder'));
   assert.throws(() => writer(lanes).assertAuthenticated('reviewer'), /Authenticated as reviewer; workflow writes require Builder/);
   assert.throws(() => writer({}).assertAuthenticated(undefined), /Authenticated as unknown; workflow writes require a configured implementer/);
+});
+
+const cloudEnv = { CLAUDE_CODE_REMOTE: 'true' };
+const sessionAccount = login => () => ({ login, id: 4242 });
+
+test('a cloud session is recognised from CLAUDE_CODE_REMOTE alone', () => {
+  assert.equal(isCloudSession(cloudEnv), true);
+  assert.equal(isCloudSession({ CLAUDE_CODE_REMOTE: 'false' }), false);
+  assert.equal(isCloudSession({}), false);
+});
+
+test('the cloud adapter resolves the session account as the delivery actor, with its noreply commit identity', () => {
+  const cloud = writer(lanes, { env: cloudEnv, account: sessionAccount('Owner') });
+  assert.equal(cloud.adapter, 'cloud');
+  assert.equal(cloud.login, 'Owner');
+  assert.equal(cloud.credentialLogin, 'Owner');
+  assert.deepEqual(cloud.commitEnv('/unused'), { GIT_AUTHOR_NAME: 'Owner', GIT_AUTHOR_EMAIL: '4242+Owner@users.noreply.github.com', GIT_COMMITTER_NAME: 'Owner', GIT_COMMITTER_EMAIL: '4242+Owner@users.noreply.github.com' });
+  assert.doesNotThrow(() => cloud.assertAuthenticated('owner'));
+});
+
+test('the cloud push uses the session credential path, never a token read from another account', () => {
+  const credential = writer(lanes, { env: { ...cloudEnv, PATH: '/bin' }, account: sessionAccount('Owner') }).pushCredential('/unused');
+  assert.equal(credential.actor, 'Owner');
+  assert.equal(credential.token, null);
+  assert.equal(credential.env.PATH, '/bin');
+});
+
+test('the cloud delivery actor is never the Reviewer', () => {
+  assert.throws(() => writer(lanes, { env: cloudEnv, account: sessionAccount('Reviewer') }), /Reviewer/);
+  assert.throws(() => writer(lanes, { env: cloudEnv, account: sessionAccount('owner') }).assertAuthenticated('reviewer'), /Authenticated as reviewer/);
+});
+
+test('deliveryWriters adds the cloud actor to the implementer, de-duplicated and lower-cased, and never the Reviewer', () => {
+  assert.deepEqual([...deliveryWriters(lanes, { env: cloudEnv, account: sessionAccount('Owner') })].sort(), ['builder', 'owner']);
+  assert.deepEqual([...deliveryWriters(lanes, { env: cloudEnv, account: sessionAccount('BUILDER') })], ['builder']);
+  assert.deepEqual([...deliveryWriters(lanes, { env: cloudEnv, account: sessionAccount('Reviewer') })], ['builder']);
+  assert.deepEqual([...deliveryWriters(lanes, { env: {}, account: sessionAccount('Owner') })], ['builder']);
 });
 
 test('the three role logins come from one place', () => {

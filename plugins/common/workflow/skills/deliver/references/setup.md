@@ -24,7 +24,7 @@ Verify the host can dispatch and return an intact hand-back; the reviewer creden
 
 ## GitHub
 
-- Apply [github-safety.md](github-safety.md) and run `node <this-skill-directory>/../../scripts/workflow.mjs safety check`. Exit 0 verifies CODEOWNERS; inspect protection, bypasses and production approval separately.
+- Apply [github-safety.md](github-safety.md) and run `node <this-skill-directory>/../../scripts/workflow.mjs safety check`. Exit 0 verifies CODEOWNERS; inspect protection, bypasses and production approval separately. A cloud agent session delivers as its own account while the Mac Reviewer still merges: [cloud-delivery.md](cloud-delivery.md).
 
 ## Board
 
@@ -52,7 +52,7 @@ Verify the host can dispatch and return an intact hand-back; the reviewer creden
 
 Require configured status checks on branches up to date with base in branch protection or the active ruleset. Drive cannot safely enable auto-merge without that setting.
 
-The project owns shared hardware verification: its test command holds one machine-wide advisory lock per device (one path per device across checkouts, several taken in a consistent order) for the whole run, setup and cleanup too. Check slots limit gates, not devices.
+Shared hardware verification takes one lock per device: [hardware-verification.md](hardware-verification.md).
 
 ## Start the drive session
 

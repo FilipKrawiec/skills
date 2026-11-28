@@ -100,9 +100,11 @@ export function cleanEnvironment(source = process.env) {
 // The shape `config()` accepts for .agents/config.json: version 1, no explore block, object sections.
 export const validConfigShape = raw => Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw) && raw.version === 1 && !Object.hasOwn(raw, 'explore') &&
   [raw.identities ?? {}, raw.github ?? {}, raw.steps ?? {}].every(v => v && typeof v === 'object' && !Array.isArray(v));
-export function assertDistinctPushRoles({ owner, implementer, reviewer }) {
+// In a cloud session the delivery actor is the session account, which may be the owner; it is never the Reviewer.
+export function assertDistinctPushRoles({ owner, implementer, reviewer }, { cloud = false } = {}) {
   const values = [owner, implementer, reviewer];
-  if (values.some(value => typeof value !== 'string' || !/^[A-Za-z0-9-]+$/.test(value)) || new Set(values.map(value => value.toLowerCase())).size !== values.length) {
+  const distinct = cloud ? [[owner, reviewer], [implementer, reviewer]].every(([a, b]) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() !== b.toLowerCase()) : new Set(values.map(value => String(value).toLowerCase())).size === values.length;
+  if (values.some(value => typeof value !== 'string' || !/^[A-Za-z0-9-]+$/.test(value)) || !distinct) {
     throw new Error('Configure distinct implementer, reviewer and owner accounts in trusted roles');
   }
 }
