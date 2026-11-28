@@ -66,7 +66,7 @@ function fixture(t) {
   };
   return { dir, root, settings, calls, lines, io, world, trees, commits, pulls };
 }
-const args = ['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer', '--test', 'make check'];
+const args = ['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer', '--test', 'make check', '--owner', 'acme'];
 const output = f => f.lines.join('\n');
 
 test('walks every step in order, checks each live and finishes when all pass', t => {
@@ -158,6 +158,19 @@ test('step 3: with no config on base, init prepares the bootstrap branch and pul
   assert.deepEqual(f.calls, ['push --owner-bootstrap'], 'the push is the owner-bootstrap push, not the implementer one');
   assert.deepEqual([f.pulls[0].base, f.pulls[0].branch], ['main', 'init-bootstrap']);
   assert.ok(!f.lines.some(line => /^ok 4\//.test(line)), 'labels, board, settings and protection wait for the merge');
+});
+
+test('step 3: an organisation repository with no named owner is an agent step before anything is prepared', t => {
+  const f = fixture(t);
+  bare(f);
+  const { failed } = initCommand(['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer', '--test', 'make check'], f.io);
+  assert.equal(failed.step, 3);
+  assert.equal(failed.who, 'agent');
+  assert.match(failed.todo, /--owner LOGIN/);
+  assert.deepEqual([f.trees.length, f.commits.length, f.pulls.length, f.calls.length], [0, 0, 0, 0]);
+  f.world.repo = { private: true, owner: { type: 'User', login: 'acme' } };
+  assert.equal(initCommand(['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer', '--test', 'make check'], f.io).failed.step, 3, 'a personal repository owner stands in and the bootstrap proceeds');
+  assert.equal(f.trees.length, 1);
 });
 
 test('step 3: the gate job is named for the first required check and an existing gate needs no template', t => {
@@ -427,7 +440,7 @@ test('an existing config in the checkout is carried into the bootstrap branch un
 test('takes the test command from the project, or stops before preparing anything', t => {
   const f = fixture(t);
   bare(f);
-  const noTest = ['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer'];
+  const noTest = ['--implementer', 'acme-builder', '--reviewer', 'acme-reviewer', '--owner', 'acme'];
   assert.throws(() => initCommand(noTest, f.io), /--test/);
   assert.equal(existsSync(f.settings), false);
   assert.equal(f.trees.length, 0);

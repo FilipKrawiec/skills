@@ -325,6 +325,10 @@ export function initCommand(args, io = {}) {
 
   // No config on base: prepare the bootstrap pull request in a linked worktree, as the owner, so the first commit needs no bot credential.
   const bootstrap = (base, codeownersText) => {
+    // The commit and push borrow the owner's own credential, so an organisation repository must name a user owner.
+    if (!option(args, '--owner') && !existingConfig?.identities?.owner) {
+      try { env.requireUserOwner(repo); } catch (error) { return fail('agent', 'name the owner with --owner LOGIN, then rerun init', [error.message]); }
+    }
     if (existingCodeowners !== null && codeownersReviewer(existingCodeowners) !== reviewer) return fail('agent', `fix ${codeownersPath} so its default owner (*) is @${reviewer} alone, then rerun init`, [`${codeownersPath} does not name @${reviewer} as the sole default owner`]);
     const checks = existingConfig?.github?.requiredChecks ?? workflowDefaults.github.requiredChecks;
     if (!Array.isArray(checks) || !checks.length || !checks.every(name => typeof name === 'string' && name.trim())) return fail('agent', 'set github.requiredChecks in .agents/config.json to a non-empty list of check names, then rerun init', ['github.requiredChecks is not a non-empty list of names']);
