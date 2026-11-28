@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { config, jsonCommand } from './lib/core.mjs';
-import { deliveryWriters, writer } from './lib/identity.mjs';
+import { deliveryWriters } from './lib/identity.mjs';
 import { collectSession } from './lib/session-log.mjs';
 import { pluginVersion } from './lib/plugin.mjs';
 import { commandEffort, commandModel, parseUsage, recordUsage, usageEntry, usageHost, visibleResult } from './lib/usage.mjs';
@@ -60,12 +60,12 @@ child.on('close', code => {
   if (usageOf) process.stdout.write(output ? `${visibleResult(usageOf, output).replace(/\n?$/, '\n')}` : '');
   // A parse failure or a missing field records "unreported"; it never changes the exit code.
   try {
-    recordUsage({ repo: lanes.repo, pr, author: writer(lanes).login, writers: deliveryWriters(lanes), entry: usageEntry({ role: 'reviewer', host: usageOf, model: commandModel(command), plugin: pluginVersion(), effort: commandEffort(command), usage: usageOf ? parseUsage(usageOf, output) : null, key: sessionId ? `session-${sessionId}` : undefined }) });
+    recordUsage({ repo: lanes.repo, pr, author: deliveryWriters(lanes), entry: usageEntry({ role: 'reviewer', host: usageOf, model: commandModel(command), plugin: pluginVersion(), effort: commandEffort(command), usage: usageOf ? parseUsage(usageOf, output) : null, key: sessionId ? `session-${sessionId}` : undefined }) });
   } catch { /* usage is optional */ }
   // The transcript is collected, redacted and linked from one PR comment; a failure is logged and never changes the exit code.
   if (sessionId) {
     const answer = usageOf ? visibleResult(usageOf, output) : '';
     const verdict = /verdict[:=]\s*([\w-]+)/i.exec(answer)?.[1];
-    collectSession({ repo: lanes.repo, pr, author: writer(lanes).login, writers: deliveryWriters(lanes), session: { id: sessionId, role: 'reviewer', outcome: verdict ? `verdict: ${verdict}` : `exit ${code ?? 'signal'}`, model: commandModel(command), effort: commandEffort(command) } });
+    collectSession({ repo: lanes.repo, pr, author: deliveryWriters(lanes), session: { id: sessionId, role: 'reviewer', outcome: verdict ? `verdict: ${verdict}` : `exit ${code ?? 'signal'}`, model: commandModel(command), effort: commandEffort(command) } });
   }
 });
