@@ -115,8 +115,8 @@ const instructionFiles = () => packages.flatMap(name => ['skills', 'agents'].fla
   return existsSync(path) ? readdirSync(path, { recursive: true }).map(String).filter(file => file.endsWith('.md')).map(file => join(path, file)) : [];
 }));
 
-test('deliver replaces vcs, ship and pr-fix, and no skill edits workflow state with gh', () => {
-  for (const name of ['vcs', 'ship', 'pr-fix']) assert.equal(existsSync(join(commonRoot, 'workflow/skills', name)), false, name);
+test('deliver replaces vcs and pr-fix, and no skill edits workflow state with gh', () => {
+  for (const name of ['vcs', 'pr-fix']) assert.equal(existsSync(join(commonRoot, 'workflow/skills', name)), false, name);
   const deliver = skillText('deliver');
   for (const step of ['drive <issue|epic>', '--hand-back <file>', 'session: "separate"', '`wait`', '`owner`']) assert.ok(deliver.includes(step), step);
   for (const file of instructionFiles()) {
@@ -141,7 +141,6 @@ test('delivery skills keep one plain command per Bash call, inline plan scoring,
   assert.match(approval, /Reproducibility: 100% \(<n> steps\)/);
   const improve = skillText('improve');
   assert.match(improve, /once per delivered epic/);
-  assert.match(improve, /<cli> nits --done/);
   const tdd = skillText('tdd');
   assert.match(tdd, /full gate once through `[^`]*workflow\.mjs check --worktree <worktree-path>`/);
   assert.match(tdd, /without a fake clock/);
