@@ -1,0 +1,14 @@
+#!/bin/sh
+# Refuse a push to the default branch and any force-push (a non-fast-forward update).
+# Install: git config core.hooksPath plugins/common/workflow/loop
+zero=0000000000000000000000000000000000000000
+def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}; def=${def:-main}
+while read -r lref lsha rref rsha; do
+  if [ "$rref" = "refs/heads/$def" ]; then echo "pre-push: refusing a push to the default branch ($def)" >&2; exit 1; fi
+  [ "$rsha" = "$zero" ] && continue
+  [ "$lsha" = "$zero" ] && continue
+  if ! git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then
+    echo "pre-push: refusing a force-push to $rref" >&2; exit 1
+  fi
+done
+exit 0

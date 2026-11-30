@@ -2,6 +2,9 @@
 
 default: verify
 
+# The thin delivery loop (`just loop <epic>`); drive stays until the final slice
+import 'plugins/common/workflow/loop/loop.just'
+
 # Run Node.js tests across workflow tooling
 unit:
     node --test scripts/tests/*.test.mjs
