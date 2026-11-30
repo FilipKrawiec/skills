@@ -1,7 +1,6 @@
 ---
 active_skills:
-  - ddd
-  - hexagonal-architecture
+  - architecture
   - tdd
 ---
 

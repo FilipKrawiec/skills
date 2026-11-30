@@ -3041,7 +3041,7 @@ test('an approved epic with no slices goes to the planner for a design note, nev
   const step = decideEpic({ epic, slices: [], design: 'none' });
   assert.deepEqual([step.agent, step.mode, step.owner], ['planner', 'design', undefined]);
   const text = plannerBrief({ issue: epic, step });
-  for (const needle of [/workflow:design-note/, /module map/i, /`ddd`/, /`hexagonal-architecture`/, /existing units and design-system parts/i, /shared home/i, /each epic criterion/i]) assert.match(text, needle);
+  for (const needle of [/workflow:design-note/, /module map/i, /`architecture`/, /existing units and design-system parts/i, /shared home/i, /each epic criterion/i]) assert.match(text, needle);
   assert.match(text, /status: .*designed/);
 });
 

@@ -95,9 +95,9 @@ export function reviewPacket(raw) {
   parts.push(`## ${delta ? 7 : 5}. Call sites of changed exports\n\n${siteSection(raw.callSites)}`);
   return `${parts.join('\n\n')}\n`;
 }
-// The architecture skills a project opts into, and the language profiles for the files a change touches, as lines drive puts in
-// the implementer brief and the review packet. Empty when the project lists neither skill or no installed copy has it.
-const architectureSkills = ['ddd', 'hexagonal-architecture'];
+// The architecture skill a project opts into, and the language profiles for the files a change touches, as lines drive puts in
+// the implementer brief and the review packet. Empty when the project lists it or no installed copy has it.
+const architectureSkills = ['architecture'];
 const architectureLanguages = { '.java': 'java', '.kt': 'kotlin', '.kts': 'kotlin', '.dart': 'dart', '.ts': 'typescript', '.tsx': 'typescript', '.js': 'typescript', '.mjs': 'typescript' };
 const testingLanguages = { '.java': 'java', '.kt': 'kotlin', '.kts': 'kotlin', '.dart': 'dart', '.ts': 'javascript', '.tsx': 'javascript', '.js': 'javascript', '.mjs': 'javascript', '.rs': 'rust' };
 function skillRoots(home = homedir()) {
@@ -122,7 +122,7 @@ export function architectureNote({ root, files, roots = skillRoots() }) {
   if (!skills.length) return '';
   const extensions = [...new Set(expandFiles(root, files || []).map(file => extname(file)))];
   const profile = (skill, map) => [...new Set(extensions.map(ext => map[ext]).filter(Boolean))].map(lang => find(join(skill, 'references', 'languages', `${lang}.md`))).filter(Boolean);
-  const profiles = [...profile('hexagonal-architecture', architectureLanguages), ...profile('tdd', testingLanguages)];
+  const profiles = [...profile('architecture', architectureLanguages), ...profile('tdd', testingLanguages)];
   return `Architecture skills the project's agent rules list under active_skills; read each and judge fit against them:\n${skills.map(path => `- ${path}`).join('\n')}${profiles.length ? `\nLanguage profiles for the changed files:\n${profiles.map(path => `- ${path}`).join('\n')}` : ''}`;
 }
 // The exported names a diff adds, for the call-site search.
