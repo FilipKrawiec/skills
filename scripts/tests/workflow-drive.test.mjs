@@ -479,6 +479,8 @@ function fakeRepo(initial) {
     // `gh pr update-branch`: a merge commit on the head, whose checks start again; the old approval no longer covers it.
     syncTree: t => { (s.synced ||= []).push(t.path); },
     disableAutoMerge: p => { calls.push(['disable-auto-merge', p.number]); p.autoMergeRequest = null; },
+    checksRerun: p => (s.reruns ||= []).includes(p.headRefOid),
+    rerunChecks: p => { calls.push(['rerun-checks', p.number]); (s.reruns ||= []).push(p.headRefOid); },
     updateBranch: p => { calls.push(['update-branch', p.number]); Object.assign(p, { headRefOid: `${p.number}`.padEnd(40, 'b'), mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ name: 'verify', status: 'QUEUED' }] }); },
     close: i => { calls.push(['close', i.number]); i.state = 'CLOSED'; },
     closeEpic: e => { calls.push(['close-epic', e.number]); e.state = 'CLOSED'; },
@@ -1505,6 +1507,36 @@ test('a disputed fix-mode hand-back goes to the Reviewer instead of looping the 
   assert.equal(step.agent, 'reviewer');
   assert.equal(step.sameHead, true);
   assert.equal(step.dispute, 'the finding misreads line 4');
+});
+
+const redChecks = [{ name: 'coverage', conclusion: 'FAILURE' }, { name: 'verify', conclusion: 'SUCCESS' }];
+const disputedRed = { status: 'disputed', note: 'the coverage gate dropped a file the PR never touches' };
+
+test('a disputed hand-back on a red check reruns the failed jobs of the unchanged head, then waits for CI', () => {
+  const base = { issue: started, tree: tree({ commits: 1 }), pr: pr({ statusCheckRollup: redChecks }), handBack: disputedRed };
+  assert.deepEqual(decide(base), { do: 'rerun-checks' });
+  const repo = fakeRepo({ issues: { 3: started }, trees: { 3: tree({ commits: 1 }) }, prs: [{ ...base.pr, issue: 3 }] });
+  const step = drive(repo.io, 3, lanes, disputedRed);
+  assert.deepEqual(repo.calls.filter(c => c[0] === 'rerun-checks'), [['rerun-checks', 5]]);
+  assert.deepEqual(step.wait, { pr: 5, until: 'ci' });
+  assert.equal(step.agent, undefined, 'no implementer fix step');
+});
+
+test('the same check red at the same head after the rerun is blocked, naming the check and quoting the dispute', () => {
+  const step = decide({ issue: started, tree: tree({ commits: 1 }), pr: pr({ statusCheckRollup: redChecks }), handBack: disputedRed, checksRerun: true });
+  assert.equal(step.blocked.issue, 3);
+  assert.match(step.blocked.reason, /coverage/);
+  assert.match(step.blocked.reason, /the coverage gate dropped a file the PR never touches/);
+  assert.doesNotMatch(step.blocked.reason, /verify/);
+  const repo = fakeRepo({ issues: { 3: started }, trees: { 3: tree({ commits: 1 }) }, prs: [{ ...pr({ statusCheckRollup: redChecks }), issue: 3 }] });
+  drive(repo.io, 3, lanes, disputedRed);
+  assert.equal(drive(repo.io, 3, lanes, disputedRed).blocked.issue, 3, 'the second drive call finds the earlier rerun');
+  assert.equal(repo.calls.filter(c => c[0] === 'rerun-checks').length, 1, 'rerun once');
+});
+
+test('a disputed hand-back on blocking review findings still goes to the Reviewer while its checks are green', () => {
+  const step = decide({ issue: started, tree: tree({ commits: 1 }), pr: pr({ reviews: [blockingReview] }), handBack: disputedRed });
+  assert.deepEqual([step.agent, step.sameHead, step.disputed], ['reviewer', true, true]);
 });
 
 test('every implementer brief names the implementer reference as the first thing to read', () => {

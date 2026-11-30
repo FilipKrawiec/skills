@@ -14,7 +14,7 @@ import { cachedGithubMetadata, cleanEnvironment, ensureWorkflowLabels, git, json
 import { consolidatedInto, droppedReason, findCycle, notBefore, readDependencies, splitDependencies } from './dependencies.mjs';
 import { checkState, failedStates, nitsLedger, nitsSwept, prFields } from './pr.mjs';
 import { addCriterionIds, tickCriteria, verifyEpicClosure, epicMetricsComment, epicMetricsMarker } from './epic-closure.mjs';
-import { prState } from './state.mjs';
+import { ciState, prState } from './state.mjs';
 import { BASE_RED_MARKER, closeFormsMessage, completedCloseAllowed } from './issues.mjs';
 import { baselineFollowUp, baselineRefs, createdIssueNumber, isBaselinePath, retagBaseline } from './baselines.mjs';
 import { architectureNote, exportedSymbols, reviewPacket } from './packet.mjs';
@@ -372,6 +372,12 @@ export function decideIssue(facts, lanes) {
   if (next.action === 'fix' && conflictOnly && hb.status !== 'done') return agent('implementer', 'fix', { reason: 'base conflict is the only open Blocker or Important finding', resume: true });
   // A disputed finding is the implementer's evidence, not a skipped fix: the Reviewer judges the same head again.
   if (next.action === 'fix' && next.reason === 'blocking review findings' && hb.status === 'disputed') return agent('reviewer', 'review', { reason: 'the implementer disputed the blocking findings; the Reviewer weighs its evidence', sameHead: true, disputed: true, dispute: hb.note || '', round: state.round + 1 });
+  // A disputed red check is the implementer's evidence too: drive reruns the failed jobs of the head once, then blocks if the same check stays red.
+  if (next.action === 'fix' && next.reason === 'a check failed' && hb.status === 'disputed') {
+    if (!facts.checksRerun) return { do: 'rerun-checks' };
+    const failed = (pr.statusCheckRollup || []).filter(check => failedStates.includes(checkState(check))).map(check => check.name || check.context || 'a check');
+    return { blocked: { issue: issue.number, reason: `${failed.join(', ')} failed again at ${pr.headRefOid} after drive reran the failed jobs; the implementer disputes it: ${hb.note || '(no note)'}` } };
+  }
   // A fix-mode hand-back at the head the Reviewer judged fixed nothing: the fix reruns with the blocking findings quoted.
   const quoted = blocking.map(finding => finding.trim().replace(/\s+/g, ' ').slice(0, 600)).filter(Boolean).slice(0, 10);
   if (next.action === 'fix' && next.reason === 'blocking review findings' && hb.status === 'done') return agent('implementer', 'fix', { reason: 'the hand-back left the head the Reviewer judged unchanged; fix the findings quoted below', resume: true, findings: quoted });
@@ -1055,6 +1061,12 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
     // A merge, never a rebase: the open PR keeps its review threads. Runs as the session's identity, the implementer.
     syncTree: tree => { if (gitIn(tree.path, ['fetch', '--quiet', 'origin', tree.branch]) !== null) gitIn(tree.path, ['merge', '--ff-only', '--quiet', 'FETCH_HEAD']); },
     disableAutoMerge: pr => run('gh', ['pr', 'merge', String(pr.number), '--repo', repo, '--disable-auto']),
+    // `gh run rerun --failed` raises a run's attempt, so an attempt above 1 at the head means its failed jobs were already rerun.
+    checksRerun: pr => gh(['api', `repos/${repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=100`]).workflow_runs?.some(item => item.run_attempt > 1) === true,
+    rerunChecks: pr => {
+      const runs = gh(['api', `repos/${repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=100`]).workflow_runs || [];
+      for (const item of runs.filter(item => failedStates.includes((item.conclusion || '').toUpperCase()))) run('gh', ['run', 'rerun', String(item.id), '--repo', repo, '--failed']);
+    },
     updateBranch: pr => run('gh', ['pr', 'update-branch', String(pr.number), '--repo', repo]),
     strictPolicy: () => {
       const read = endpoint => { try { return gh(['api', `repos/${repo}/${endpoint}`]); } catch { return null; } };
@@ -1182,6 +1194,7 @@ function readIssueFacts(io, n, handBack) {
   const claimed = (pr?.labels || []).some(label => label.name === 'state:reviewing');
   const reviewingSince = pr?.state === 'OPEN' ? io.reviewingSince(pr) : null;
   const reviewSession = pr?.state === 'OPEN' ? io.reviewSession?.(pr, tree) : null;
+  const checksRerun = pr?.state === 'OPEN' && handBack?.status === 'disputed' && ciState(pr.statusCheckRollup) === 'red' ? io.checksRerun?.(pr) === true : false;
   const postFailed = !reviewSession && reviewingSince ? io.reviewPostFailed?.(pr, reviewingSince) === true : false;
   let reviewThreads;
   if (pr?.state === 'OPEN' && io.reviewThreads && (pr.reviews || []).some(review => review.commit?.oid === pr.headRefOid && /<!-- agent-review\b[^>]*\bverdict=fixes\b/.test(review.body || ''))) {
@@ -1192,7 +1205,7 @@ function readIssueFacts(io, n, handBack) {
   const assessments = pr?.state === 'OPEN' ? { prAssessment: assessment } : { issueAssessment: assessment };
   // Entries of a gate baseline that name this issue, in a clean pushed worktree: they must move to an open follow-up before it closes.
   const baselines = pr?.state === 'OPEN' && tree && !tree.dirty && !tree.unpushed && !tree.merging ? io.baselineRefs?.(tree, n) || [] : [];
-  return { issue, pr, tree, baselines, blockers, dropped, notBefore: notBefore(issue.body || '', dependencies), handBack, diffPaths, ...assessments, reviewingSince, reviewSession, postFailed, reviewThreads, now: io.now?.() ?? Date.now() };
+  return { issue, pr, tree, baselines, blockers, dropped, notBefore: notBefore(issue.body || '', dependencies), handBack, diffPaths, ...assessments, checksRerun, reviewingSince, reviewSession, postFailed, reviewThreads, now: io.now?.() ?? Date.now() };
 }
 // The risk that picks the models: the PR's label once a draft exists, else the issue assessment; never below the floor.
 function currentRisk(facts, step) {
@@ -1381,6 +1394,7 @@ function driveIssueSteps(io, n, lanes, handBack, state) {
       if (!io.strictPolicy()) return { owner: `${lanes.base} must require configured checks on an up-to-date branch`, url: `https://github.com/${lanes.repo}/settings/rules` }; io.autoMerge(pr, tree);
     }
     // GitHub reports the merge state late, so drive waits on the new head's CI instead of reading BEHIND again.
+    else if (step.do === 'rerun-checks') { io.rerunChecks(pr); return finish({ wait: { pr: pr.number, until: 'ci' }, reason: 'the implementer disputed the red check; drive reran its failed jobs' }); }
     else if (step.do === 'update-branch') { if (pr.autoMergeRequest) io.disableAutoMerge(pr); io.updateBranch(pr); return finish({ wait: { pr: pr.number, until: 'ci' }, reason: 'merged the base into the head' }); }
     else if (step.do === 'close') {
       // Same rule as `issue close`: a PR that only says "Part of" closes nothing as completed.
