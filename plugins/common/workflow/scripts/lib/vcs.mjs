@@ -35,7 +35,7 @@ export function commit(args) {
   const env = { ...cleanEnvironment(), ...writer(config().lanes).commitEnv(root) };
   // A merge commit records the whole merged index; the listed paths are the resolved conflicts.
   // Staged changes the listed paths cover (an implementer's `git rm`) commit with them; any other staged path is refused.
-  const staged = spawnSync('git', ['diff', '--cached', '--name-only', '-z', '--'], { cwd: root, env, encoding: 'utf8' });
+  const staged = spawnSync('git', ['diff', '--cached', '--no-renames', '--name-only', '-z', '--'], { cwd: root, env, encoding: 'utf8' });
   if (!merging && (staged.error || staged.status !== 0)) throw new Error('Existing staged changes or an unreadable index; preserve them and commit separately');
   const covered = path => paths.some(listed => path === listed.replace(/^\.\//, '') || path.startsWith(`${listed.replace(/^\.\//, '').replace(/\/$/, '')}/`));
   const outside = merging ? [] : staged.stdout.split('\0').filter(Boolean).filter(path => !covered(path));
@@ -49,7 +49,7 @@ export function commit(args) {
   }
   // Conflicts the listed paths did not stage stay unmerged; git would refuse them with a message this command hides.
   if (merging) {
-    const unmerged = spawnSync('git', ['diff', '--name-only', '--diff-filter=U', '-z', '--'], { cwd: root, env, encoding: 'utf8' });
+    const unmerged = spawnSync('git', ['diff', '--no-renames', '--name-only', '--diff-filter=U', '-z', '--'], { cwd: root, env, encoding: 'utf8' });
     const conflicted = unmerged.status === 0 ? [...new Set(unmerged.stdout.split('\0').filter(Boolean))] : [];
     if (conflicted.length) throw new Error(`Unmerged paths remain: ${conflicted.join(', ')}; pass each resolved path after --`);
   }
