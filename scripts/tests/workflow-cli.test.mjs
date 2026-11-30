@@ -189,6 +189,23 @@ test('commit takes staged deletions that lie within the listed paths and refuses
   assert.deepEqual(f.linkedGit('diff', '--cached', '--name-only').stdout.trim().split('\n'), ['keep.txt']);
 });
 
+test('commit records a staged git mv and still refuses a staged rename outside the listed paths', t => {
+  const f = fixture(t);
+  const g = (...args) => run(f.env.REAL_GIT, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { cwd: f.repo });
+  const body = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
+  writeFileSync(join(f.repo, 'old.md'), body); writeFileSync(join(f.repo, 'keep.md'), `${body}\nkeep`);
+  assert.equal(g('add', 'old.md', 'keep.md').status, 0); assert.equal(g('commit', '-qm', 'seed').status, 0);
+  assert.equal(g('mv', 'old.md', 'new.md').status, 0);
+  const result = f.cliRun('commit', '--message', 'docs: rename the file', '--', 'old.md', 'new.md');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(f.linkedGit('show', '--name-status', '--no-renames', '--format=', 'HEAD').stdout.trim().split('\n').sort(), ['A\tnew.md', 'D\told.md']);
+  assert.equal(g('mv', 'keep.md', 'kept.md').status, 0);
+  writeFileSync(join(f.repo, 'more.txt'), 'more');
+  const outside = f.cliRun('commit', '--message', 'fix: more', '--', 'more.txt');
+  assert.notEqual(outside.status, 0);
+  assert.match(outside.stderr, /keep\.md, kept\.md|kept\.md, keep\.md/, 'names both sides of the staged rename');
+});
+
 test('commit names a brace-shorthand path it cannot stage', t => {
   const f = fixture(t); writeFileSync(join(f.repo, 'a.txt'), 'a');
   const result = f.cliRun('commit', '--message', 'fix: braces', '--', 'src/{a,b}.txt');
