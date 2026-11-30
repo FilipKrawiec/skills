@@ -27,8 +27,7 @@
       "Write"
     ],
     "defaultPrompt": [
-      "Use ddd to clarify terms, ADRs, and bounded contexts.",
-      "Use hexagonal-architecture to separate API, application, domain, and infrastructure."
+      "Use architecture to model the domain and separate API, application, domain, and infrastructure."
     ]
   }
 }
