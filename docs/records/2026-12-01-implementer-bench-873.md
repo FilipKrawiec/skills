@@ -8,3 +8,5 @@ Issue #873, epic #870, PR #885. `node plugins/common/workflow/scripts/workflow.m
 | baseline (origin/main) | 4/4 | 4/4 | 4/4 | 4/4 | 1/1 | 17/17 | $0.16 | $0.65 |
 
 Verdict: the pass rate with this change equals the baseline on every check. Cost per task is $0.02 higher, one run of `ts-users-change-email` ($0.24 against $0.16) accounting for it. Both arms are still at the ceiling the earlier records name, so the tasks do not separate the wordings.
+
+The cost per task was over the baseline's threshold ($0.18 against $0.16) and no rerun was done, under epic #870's no-bench non-goal (its 2026-11-30 23:19Z Decision).

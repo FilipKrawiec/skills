@@ -96,7 +96,7 @@ export function reviewPacket(raw) {
   return `${parts.join('\n\n')}\n`;
 }
 // The architecture skill a project opts into, and the language profiles for the files a change touches, as lines drive puts in
-// the implementer brief and the review packet. Empty when the project lists it or no installed copy has it.
+// the implementer brief and the review packet. Empty when the project does not list it or no installed copy has it.
 const architectureSkills = ['architecture'];
 const architectureLanguages = { '.java': 'java', '.kt': 'kotlin', '.kts': 'kotlin', '.dart': 'dart', '.ts': 'typescript', '.tsx': 'typescript', '.js': 'typescript', '.mjs': 'typescript' };
 const testingLanguages = { '.java': 'java', '.kt': 'kotlin', '.kts': 'kotlin', '.dart': 'dart', '.ts': 'javascript', '.tsx': 'javascript', '.js': 'javascript', '.mjs': 'javascript', '.rs': 'rust' };
