@@ -345,7 +345,12 @@ test('a transcript with no usage is unreported, never an error', () => {
 
 test('drive names the active architecture skills and matching language profiles in the implementer brief and the review packet', () => {
   // A fixture skills root, so the test does not depend on which architecture skills this repository or an installed plugin ships.
-  const skills = join(mkdtempSync(join(tmpdir(), 'arch-skills-')), 'skills');
+  const home = mkdtempSync(join(tmpdir(), 'arch-skills-'));
+  const skills = join(home, 'plugin', 'skills');
+  // drive's implementer brief looks skills up through the installed-plugins list under HOME, so point HOME at the fixture too.
+  mkdirSync(join(home, '.claude', 'plugins'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'filipkrawiec-core@fixture': [{ installPath: join(home, 'plugin') }] } }));
+  const realHome = process.env.HOME; process.env.HOME = home;
   for (const file of ['ddd/SKILL.md', 'hexagonal-architecture/SKILL.md', 'hexagonal-architecture/references/languages/kotlin.md', 'tdd/references/languages/kotlin.md']) { mkdirSync(join(skills, file, '..'), { recursive: true }); writeFileSync(join(skills, file), '# fixture\n'); }
   const project = (agents) => { const dir = mkdtempSync(join(tmpdir(), 'arch-')); if (agents !== null) writeFileSync(join(dir, 'AGENTS.md'), agents); return dir; };
   const run = (agents, paths) => {
@@ -364,6 +369,7 @@ test('drive names the active architecture skills and matching language profiles 
     const brief = writes['/w/3/.wf/drive-3-implementer.md'];
     return { packet: writes['/w/3/.wf/review-packet.md'], brief };
   };
+  try {
   const rules = '---\nactive_skills:\n  - ddd\n  - hexagonal-architecture\n---\n';
   const { packet, brief } = run(rules, ['src/A.kt', 'src/B.kts']);
   for (const text of [packet, brief]) {
@@ -378,6 +384,7 @@ test('drive names the active architecture skills and matching language profiles 
   for (const text of [bare.packet, bare.brief, none.packet, none.brief]) assert.doesNotMatch(text, /Architecture skills|SKILL\.md|languages\//);
   const noProfile = run(rules, ['src/main.go']);
   for (const text of [noProfile.packet, noProfile.brief]) { assert.match(text, /skills\/ddd\/SKILL\.md/); assert.doesNotMatch(text, /languages\//); }
+  } finally { if (realHome === undefined) delete process.env.HOME; else process.env.HOME = realHome; rmSync(home, { recursive: true, force: true }); }
 });
 
 test('a hand-back without a usage line takes tokens and a configured-rate cost from the session transcript', () => {
