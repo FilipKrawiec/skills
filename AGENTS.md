@@ -1,7 +1,6 @@
 ---
 active_skills:
-  - ddd
-  - hexagonal-architecture
+  - architecture
   - tdd
   - deliver
   - review
@@ -42,6 +41,10 @@ build_tools:
 - Start with the action or its evidence, not a preamble. Link changed files instead of pasting them.
 - In PRs, logs and agent-to-agent output, give the commands run, their exit codes and the decisions left.
 - Add an interface only once two implementations exist (a test fake counts, and so does each case of a repeated conditional). Verify state, not mock calls.
+
+## Feature freeze
+
+Until epic #870 closes, no new skills-repo issue touches `workflow.mjs` unless it blocks a product delivery.
 
 ## Issues
 

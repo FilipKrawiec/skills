@@ -332,7 +332,7 @@ const withImplementerSnapshot = async (tasks, action) => {
   try {
     for (const name of ['a', 'b', 'c']) {
       mkdirSync(join(dir, 'fixtures', name, 'src', 'domain'), { recursive: true });
-      writeFileSync(join(dir, 'fixtures', name, 'AGENTS.md'), '---\nactive_skills:\n  - ddd\n  - hexagonal-architecture\n---\n# Fixture\n');
+      writeFileSync(join(dir, 'fixtures', name, 'AGENTS.md'), '---\nactive_skills:\n  - architecture\n---\n# Fixture\n');
       writeFileSync(join(dir, 'fixtures', name, 'src', 'domain', 'a.ts'), 'export const a = 1;\n');
     }
     const file = join(dir, 'snapshot.json');
@@ -352,7 +352,7 @@ test('implementer snapshot validation accepts a complete task and names each pro
       { ...implementerTask, id: 'ts-a' }, { ...implementerTask },
     ] }, dir).join('\n');
     assert.match(problems, /ts-b: fixture must name an existing project directory/);
-    assert.match(problems, /ts-c: the fixture's AGENTS.md lists ddd and hexagonal-architecture under active_skills/);
+    assert.match(problems, /ts-c: the fixture's AGENTS.md lists architecture under active_skills/);
     assert.match(problems, /ts-d: issue names its title and body/);
     assert.match(problems, /ts-d: gate must be a non-empty argv array/);
     assert.match(problems, /ts-d: checks must be a non-empty subset of layers, primitives, red, gate/);

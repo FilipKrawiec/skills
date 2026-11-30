@@ -195,7 +195,7 @@ const implementerChecks = ['layers', 'primitives', 'red', 'gate', 'guard'];
 const implementerLanguages = ['typescript', 'java', 'kotlin', 'dart'];
 const repoRoot = fileURLToPath(new URL('../../../../../', import.meta.url));
 const defaultImplementerSnapshot = join(repoRoot, 'docs', 'implementer-benchmark.json');
-const requiredSkills = ['ddd', 'hexagonal-architecture'];
+const requiredSkills = ['architecture'];
 
 export function validateImplementerSnapshot(snapshot, root = repoRoot) {
   if (!snapshot || snapshot.version !== 1) return ['snapshot must be version 1'];

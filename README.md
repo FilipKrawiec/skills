@@ -14,7 +14,7 @@ You approve milestone direction and production candidates. The team owns refinem
 
 | Package | Skills |
 | --- | --- |
-| Core | `ddd`, `hexagonal-architecture` |
+| Core | `architecture` |
 | Workflow | `milestone`, `spec`, `refine`, `plan`, `tdd`, `review`, `deliver`, `release`, `health`, `improve`, `explore`, `pair` |
 | Authoring | `writing-great-skill` |
 

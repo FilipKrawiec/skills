@@ -17,7 +17,7 @@ Source: https://agentskills.io/skill-creation/evaluating-skills
 
 ## Implementer bench
 
-Required for a change to `ddd`, `hexagonal-architecture` or `tdd`; a hand-picked run is not enough.
+Required for a change to `architecture` or `tdd`; a hand-picked run is not enough.
 
 - Run `node plugins/common/workflow/scripts/workflow.mjs bench --implementer` first: it validates `docs/implementer-benchmark.json` and lists the seeded tasks, spending nothing.
 - Then run it with `--run --out RESULT.json`. It replays each task on the cheapest delivery setting (`sessionFor('implementer', 'R0')`) once with the skills at the working tree and once at `--baseline REF` (default the merge base with the default branch), and grades by deterministic checks only: layer imports, raw primitives on public domain signatures, a red run before the fix, the project gate. It starts no task once reported cost reaches 10 USD and lists the skipped ones.

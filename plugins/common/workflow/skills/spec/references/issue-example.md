@@ -9,8 +9,11 @@ Title: feat(auth): expired sessions read as signed out
 Part of epic #40. An expired session returns 401.
 
 ### Acceptance criteria
-- [ ] `readSession` returns null once `expiresAt` is past.
-- [ ] A live session still returns its user.
+- [ ] `readSession` returns null once `expiresAt` is past. Check: `node --test test/auth/session.test.mjs`, case "expired".
+- [ ] A live session still returns its user. Check: the same file, case "live".
+
+### Non-goals
+- Changing how sessions are issued.
 
 ```scope
 {"paths": ["src/auth/", "test/auth/"], "dependencies": []}

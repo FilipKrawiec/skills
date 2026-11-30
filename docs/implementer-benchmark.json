@@ -1,7 +1,7 @@
 {
   "version": 1,
   "repo": "FilipKrawiec/skills",
-  "note": "Seeded implementer tasks replayed by `workflow bench --implementer`. Each fixture is a small project whose AGENTS.md lists ddd and hexagonal-architecture under active_skills; the gate is its argv. Checks are deterministic: layers (no domain import of an app, api or infra path), primitives (no raw string, number or boolean on a public domain signature), red (the new test fails on the starting tree), gate and, for a task that names a guard, guard (the run's tests fail once that guard is removed from the final tree).",
+  "note": "Seeded implementer tasks replayed by `workflow bench --implementer`. Each fixture is a small project whose AGENTS.md lists architecture under active_skills; the gate is its argv. Checks are deterministic: layers (no domain import of an app, api or infra path), primitives (no raw string, number or boolean on a public domain signature), red (the new test fails on the starting tree), gate and, for a task that names a guard, guard (the run's tests fail once that guard is removed from the final tree).",
   "tasks": [
     {
       "id": "ts-users-change-email",

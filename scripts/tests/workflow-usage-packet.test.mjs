@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { commandEffort, commandModel, findUsageComment, usageEntries, parseUsage, transcriptUsage, transcriptUsageLine, parseUsageComment, parseUsageLine, recordUsage, usageComment, usageCost, usageEntry, usageHost, usageSummary, usageTotals, visibleResult } from '../../plugins/common/workflow/scripts/lib/usage.mjs';
@@ -344,6 +345,9 @@ test('a transcript with no usage is unreported, never an error', () => {
 });
 
 test('drive names the active architecture skills and matching language profiles in the implementer brief and the review packet', () => {
+  // The shipped skills root: the lookup must find what this repository ships, not a fixture's copy.
+  const skills = join(fileURLToPath(new URL('../../plugins/common', import.meta.url)), 'core', 'skills');
+  const tddSkills = join(fileURLToPath(new URL('../../plugins/common', import.meta.url)), 'workflow', 'skills');
   const project = (agents) => { const dir = mkdtempSync(join(tmpdir(), 'arch-')); if (agents !== null) writeFileSync(join(dir, 'AGENTS.md'), agents); return dir; };
   const run = (agents, paths) => {
     const dir = project(agents); const writes = {};
@@ -352,7 +356,7 @@ test('drive names the active architecture skills and matching language profiles 
     const io = {
       issue: () => issue, dependencies: () => [], pr: () => pr, tree: () => ({ path: dir, branch: '3-a', dirty: false, commits: 1, unpushed: false, diffPaths: paths, subjects: [] }),
       assessment: () => ({ risk: 'R1', assessed: 'R1', head: pr.headRefOid, paths, reason: 'local' }), reviewingSince: () => null, syncTree: () => {}, scratch: () => '/w/3/.wf', write: (path, text) => { writes[path] = text; },
-      packetFacts: () => ({ ...raw(), architecture: architectureNote({ root: dir, files: paths }) }),
+      packetFacts: () => ({ ...raw(), architecture: architectureNote({ root: dir, files: paths, roots: [skills, tddSkills] }) }),
     };
     try {
       drive(io, 3, lanes, {});
@@ -361,12 +365,11 @@ test('drive names the active architecture skills and matching language profiles 
     const brief = writes['/w/3/.wf/drive-3-implementer.md'];
     return { packet: writes['/w/3/.wf/review-packet.md'], brief };
   };
-  const rules = '---\nactive_skills:\n  - ddd\n  - hexagonal-architecture\n---\n';
+  const rules = '---\nactive_skills:\n  - architecture\n---\n';
   const { packet, brief } = run(rules, ['src/A.kt', 'src/B.kts']);
   for (const text of [packet, brief]) {
-    assert.match(text, /skills\/ddd\/SKILL\.md/);
-    assert.match(text, /skills\/hexagonal-architecture\/SKILL\.md/);
-    assert.match(text, /hexagonal-architecture\/references\/languages\/kotlin\.md/);
+    assert.match(text, /skills\/architecture\/SKILL\.md/);
+    assert.match(text, /architecture\/references\/languages\/kotlin\.md/);
     assert.match(text, /tdd\/references\/languages\/kotlin\.md/);
     assert.equal(text.match(/languages\/kotlin\.md/g).length, 2, 'one profile line per skill, deduplicated across .kt and .kts');
   }
@@ -374,7 +377,7 @@ test('drive names the active architecture skills and matching language profiles 
   const none = run(null, ['src/A.kt']);
   for (const text of [bare.packet, bare.brief, none.packet, none.brief]) assert.doesNotMatch(text, /Architecture skills|SKILL\.md|languages\//);
   const noProfile = run(rules, ['src/main.go']);
-  for (const text of [noProfile.packet, noProfile.brief]) { assert.match(text, /skills\/ddd\/SKILL\.md/); assert.doesNotMatch(text, /languages\//); }
+  for (const text of [noProfile.packet, noProfile.brief]) { assert.match(text, /skills\/architecture\/SKILL\.md/); assert.doesNotMatch(text, /languages\//); }
 });
 
 test('a hand-back without a usage line takes tokens and a configured-rate cost from the session transcript', () => {

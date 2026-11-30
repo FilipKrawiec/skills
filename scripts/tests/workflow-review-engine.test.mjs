@@ -62,7 +62,7 @@ test('one review skill, one mode: one reviewer, no subagents, no round asks the 
   assert.match(deliver, /`## Shipped #M` evidence belong to `release` and `milestone`/);
   assert.match(skill('release'), /comment `## Shipped #M` on each issue/);
   assert.match(skill('milestone'), /wait <PR> --until base/);
-  const review = skill('review');
+  const review = ['SKILL.md', 'references/pr-steps.md', 'references/pr-post.md'].map(file => read(`skills/review/${file}`)).join('\n');
   const approval = read('skills/review/references/approval.md');
   assert.match(approval, /verdict=owner/);
   assert.match(approval, /pr auto-merge --pr <N>`/);
