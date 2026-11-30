@@ -273,6 +273,11 @@ const scopeStep = (mode, paths) => agent('implementer', mode, { reason: `the bra
 const stateLabels = issue => (issue.labels || []).map(label => label.name ?? label).filter(name => name.startsWith('state:'));
 const isEpic = issue => (issue.labels || []).some(label => (label.name ?? label) === 'type:epic');
 
+// The blocked step for a red check the implementer disputes and a rerun did not clear (or could not rerun).
+const disputedCheckBlocked = (issue, pr, hb) => {
+  const failed = (pr.statusCheckRollup || []).filter(check => failedStates.includes(checkState(check))).map(check => check.name || check.context || 'a check');
+  return { blocked: { issue: issue.number, reason: `${failed.join(', ')} is still failing at ${pr.headRefOid} and drive could not clear it by rerunning; the implementer disputes it: ${hb.note || '(no note)'}` } };
+};
 // One issue's next step from what was read about it, first match wins: a mechanical `do` for drive to perform, or a
 // terminal `agent`, `wait`, `owner`, `blocked` or `done`. Pure, so re-running on unchanged state repeats it.
 export function decideIssue(facts, lanes) {
@@ -375,8 +380,7 @@ export function decideIssue(facts, lanes) {
   // A disputed red check is the implementer's evidence too: drive reruns the failed jobs of the head once, then blocks if the same check stays red.
   if (next.action === 'fix' && next.reason === 'a check failed' && hb.status === 'disputed') {
     if (!facts.checksRerun) return { do: 'rerun-checks' };
-    const failed = (pr.statusCheckRollup || []).filter(check => failedStates.includes(checkState(check))).map(check => check.name || check.context || 'a check');
-    return { blocked: { issue: issue.number, reason: `${failed.join(', ')} failed again at ${pr.headRefOid} after drive reran the failed jobs; the implementer disputes it: ${hb.note || '(no note)'}` } };
+    return disputedCheckBlocked(issue, pr, hb);
   }
   // A fix-mode hand-back at the head the Reviewer judged fixed nothing: the fix reruns with the blocking findings quoted.
   const quoted = blocking.map(finding => finding.trim().replace(/\s+/g, ' ').slice(0, 600)).filter(Boolean).slice(0, 10);
@@ -1065,7 +1069,9 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
     checksRerun: pr => gh(['api', `repos/${repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=100`]).workflow_runs?.some(item => item.run_attempt > 1) === true,
     rerunChecks: pr => {
       const runs = gh(['api', `repos/${repo}/actions/runs?head_sha=${pr.headRefOid}&per_page=100`]).workflow_runs || [];
-      for (const item of runs.filter(item => failedStates.includes((item.conclusion || '').toUpperCase()))) run('gh', ['run', 'rerun', String(item.id), '--repo', repo, '--failed']);
+      const failed = runs.filter(item => failedStates.includes((item.conclusion || '').toUpperCase()));
+      for (const item of failed) run('gh', ['run', 'rerun', String(item.id), '--repo', repo, '--failed']);
+      return failed.length;
     },
     updateBranch: pr => run('gh', ['pr', 'update-branch', String(pr.number), '--repo', repo]),
     strictPolicy: () => {
@@ -1394,7 +1400,7 @@ function driveIssueSteps(io, n, lanes, handBack, state) {
       if (!io.strictPolicy()) return { owner: `${lanes.base} must require configured checks on an up-to-date branch`, url: `https://github.com/${lanes.repo}/settings/rules` }; io.autoMerge(pr, tree);
     }
     // GitHub reports the merge state late, so drive waits on the new head's CI instead of reading BEHIND again.
-    else if (step.do === 'rerun-checks') { io.rerunChecks(pr); return finish({ wait: { pr: pr.number, until: 'ci' }, reason: 'the implementer disputed the red check; drive reran its failed jobs' }); }
+    else if (step.do === 'rerun-checks') { if (!io.rerunChecks(pr)) return finish(disputedCheckBlocked(issue, pr, handBack)); return finish({ wait: { pr: pr.number, until: 'ci' }, reason: 'the implementer disputed the red check; drive reran its failed jobs' }); }
     else if (step.do === 'update-branch') { if (pr.autoMergeRequest) io.disableAutoMerge(pr); io.updateBranch(pr); return finish({ wait: { pr: pr.number, until: 'ci' }, reason: 'merged the base into the head' }); }
     else if (step.do === 'close') {
       // Same rule as `issue close`: a PR that only says "Part of" closes nothing as completed.

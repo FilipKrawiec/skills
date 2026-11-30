@@ -480,7 +480,8 @@ function fakeRepo(initial) {
     syncTree: t => { (s.synced ||= []).push(t.path); },
     disableAutoMerge: p => { calls.push(['disable-auto-merge', p.number]); p.autoMergeRequest = null; },
     checksRerun: p => (s.reruns ||= []).includes(p.headRefOid),
-    rerunChecks: p => { calls.push(['rerun-checks', p.number]); (s.reruns ||= []).push(p.headRefOid); },
+    // Only a failed check run (it has a `name`) is an Actions job to rerun; a StatusContext (`context`) has none.
+    rerunChecks: p => { calls.push(['rerun-checks', p.number]); (s.reruns ||= []).push(p.headRefOid); return (p.statusCheckRollup || []).filter(c => c.name && c.conclusion === 'FAILURE').length; },
     updateBranch: p => { calls.push(['update-branch', p.number]); Object.assign(p, { headRefOid: `${p.number}`.padEnd(40, 'b'), mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ name: 'verify', status: 'QUEUED' }] }); },
     close: i => { calls.push(['close', i.number]); i.state = 'CLOSED'; },
     closeEpic: e => { calls.push(['close-epic', e.number]); e.state = 'CLOSED'; },
@@ -1532,6 +1533,16 @@ test('the same check red at the same head after the rerun is blocked, naming the
   drive(repo.io, 3, lanes, disputedRed);
   assert.equal(drive(repo.io, 3, lanes, disputedRed).blocked.issue, 3, 'the second drive call finds the earlier rerun');
   assert.equal(repo.calls.filter(c => c[0] === 'rerun-checks').length, 1, 'rerun once');
+});
+
+test('a red check that is no Actions run cannot be rerun, so a disputed hand-back is blocked at once', () => {
+  const status = pr({ statusCheckRollup: [{ context: 'codecov/patch', state: 'FAILURE' }] });
+  const repo = fakeRepo({ issues: { 3: started }, trees: { 3: tree({ commits: 1 }) }, prs: [{ ...status, issue: 3 }] });
+  const step = drive(repo.io, 3, lanes, disputedRed);
+  assert.equal(step.blocked.issue, 3);
+  assert.match(step.blocked.reason, /codecov\/patch/);
+  assert.match(step.blocked.reason, /the coverage gate dropped a file/);
+  assert.equal(step.wait, undefined, 'no wait that CI never ends');
 });
 
 test('a disputed hand-back on blocking review findings still goes to the Reviewer while its checks are green', () => {
