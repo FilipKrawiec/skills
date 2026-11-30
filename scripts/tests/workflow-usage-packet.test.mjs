@@ -344,6 +344,9 @@ test('a transcript with no usage is unreported, never an error', () => {
 });
 
 test('drive names the active architecture skills and matching language profiles in the implementer brief and the review packet', () => {
+  // A fixture skills root, so the test does not depend on which architecture skills this repository or an installed plugin ships.
+  const skills = join(mkdtempSync(join(tmpdir(), 'arch-skills-')), 'skills');
+  for (const file of ['ddd/SKILL.md', 'hexagonal-architecture/SKILL.md', 'hexagonal-architecture/references/languages/kotlin.md', 'tdd/references/languages/kotlin.md']) { mkdirSync(join(skills, file, '..'), { recursive: true }); writeFileSync(join(skills, file), '# fixture\n'); }
   const project = (agents) => { const dir = mkdtempSync(join(tmpdir(), 'arch-')); if (agents !== null) writeFileSync(join(dir, 'AGENTS.md'), agents); return dir; };
   const run = (agents, paths) => {
     const dir = project(agents); const writes = {};
@@ -352,7 +355,7 @@ test('drive names the active architecture skills and matching language profiles 
     const io = {
       issue: () => issue, dependencies: () => [], pr: () => pr, tree: () => ({ path: dir, branch: '3-a', dirty: false, commits: 1, unpushed: false, diffPaths: paths, subjects: [] }),
       assessment: () => ({ risk: 'R1', assessed: 'R1', head: pr.headRefOid, paths, reason: 'local' }), reviewingSince: () => null, syncTree: () => {}, scratch: () => '/w/3/.wf', write: (path, text) => { writes[path] = text; },
-      packetFacts: () => ({ ...raw(), architecture: architectureNote({ root: dir, files: paths }) }),
+      packetFacts: () => ({ ...raw(), architecture: architectureNote({ root: dir, files: paths, roots: [skills] }) }),
     };
     try {
       drive(io, 3, lanes, {});
