@@ -5,7 +5,7 @@ import { INBOX_MARKER, INBOX_TITLE, notifyOwner as notifyOwnerStep, parseInbox, 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { effectiveBranchPolicy } from '../safety.mjs';
 import { lockTimeoutStatus, runWithLocks } from '../locks.mjs';
@@ -281,6 +281,7 @@ export function decideIssue(facts, lanes) {
   if (issue.state !== 'OPEN' && stateLabels(issue).length) return { do: 'unclaim' };
   if (issue.state !== 'OPEN') return tree && pr?.state !== 'OPEN' ? { do: 'remove-worktree' } : { done: { issue: issue.number } };
   if (pr?.state === 'MERGED') return { do: 'close' };
+  if (tree?.detached) return { blocked: { issue: issue.number, reason: `the worktree ${tree.path} is on a detached HEAD (${tree.detached}) that is not its branch tip or has uncommitted changes; switch it to its branch before running drive again` } };
   // Unmet dependencies stop the item in every phase and touch nothing; a dropped one needs the owner.
   if (dropped.length) return { owner: droppedReason(issue.number, dropped), url: issue.url };
   if (blockers.length) return { blocked: { issue: issue.number, by: blockers } };
@@ -923,9 +924,21 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
       return found ? gh(['pr', 'view', String(found.number), '--repo', repo, '--json', `${prFields},files,headRefName`]) : null;
     },
     tree: (n, branch) => {
-      const found = trees().find(tree => tree.branch && (tree.branch === branch || tree.branch.startsWith(`${n}-`)));
+      const all = trees();
+      let found = all.find(tree => tree.branch && (tree.branch === branch || tree.branch.startsWith(`${n}-`)));
+      // A review can leave the worktree on a detached HEAD: find it by its path under `.worktrees/`, as the branch is gone from the list.
+      if (!found) found = all.slice(1).find(tree => !tree.branch && (basename(tree.path) === branch || basename(tree.path).startsWith(`${n}-`)) && basename(dirname(tree.path)) === '.worktrees');
       if (!found) return null;
       const base = `origin/${lanes.base}`;
+      if (!found.branch) {
+        const headSha = gitIn(found.path, ['rev-parse', 'HEAD']);
+        const candidate = branch && gitIn(found.path, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]) ? branch : basename(found.path);
+        const tip = gitIn(found.path, ['rev-parse', '-q', '--verify', `refs/heads/${candidate}`]);
+        const clean = !gitIn(found.path, ['status', '--porcelain', '--untracked-files=all']);
+        // Detached at the branch tip with a clean tree: reattach. Anywhere else, drive reports it rather than starting again.
+        if (!(tip && tip === headSha && clean && gitIn(found.path, ['switch', '--quiet', candidate]) !== null)) return { path: found.path, branch: null, detached: headSha || 'unknown' };
+        found = { ...found, branch: candidate };
+      }
       return {
         path: found.path, branch: found.branch,
         dirty: Boolean(gitIn(found.path, ['status', '--porcelain', '--untracked-files=all'])),

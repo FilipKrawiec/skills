@@ -3122,3 +3122,38 @@ test('spec states the type rule once and the filing skills point at it without n
   }
   assert.doesNotMatch(read('review/references/epic-outcome.md'), /`type:bug`/, 'an unmet criterion is never filed as a bug');
 });
+
+const detachedTreeFixture = (t, { moveHead }) => {
+  const f = fixture(t);
+  const path = join(f.main, '.worktrees', '3-add-a-thing');
+  const git = (...args) => run(f.env.REAL_GIT, ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { cwd: path });
+  assert.equal(run(f.env.REAL_GIT, ['worktree', 'add', '-q', '-b', '3-add-a-thing', path, 'HEAD'], { cwd: f.main }).status, 0);
+  assert.equal(git('commit', '--allow-empty', '-qm', 'second').status, 0);
+  assert.equal(git('checkout', '-q', '--detach', moveHead ? 'HEAD~1' : 'HEAD').status, 0);
+  const module = new URL('../../plugins/common/workflow/scripts/lib/drive.mjs', import.meta.url).href;
+  const code = `import { githubIo } from ${JSON.stringify(module)}; const io = githubIo(${JSON.stringify(lanes)}, () => ({number:5})); console.log(JSON.stringify(io.tree(3, '3-add-a-thing')));`;
+  const result = run(process.execPath, ['--input-type=module', '-e', code], { cwd: f.main, env: f.env });
+  assert.equal(result.status, 0, result.stderr);
+  return { path, git, tree: JSON.parse(result.stdout) };
+};
+
+test('a clean worktree detached at its branch tip is reattached to the branch', t => {
+  const { git, tree: found } = detachedTreeFixture(t, { moveHead: false });
+  assert.equal(found.branch, '3-add-a-thing');
+  assert.equal(found.detached, undefined);
+  assert.equal(git('symbolic-ref', '--short', 'HEAD').stdout.trim(), '3-add-a-thing');
+});
+
+test('a worktree detached away from its branch tip is reported detached and left alone', t => {
+  const { git, tree: found } = detachedTreeFixture(t, { moveHead: true });
+  assert.ok(found.path.endsWith('/.worktrees/3-add-a-thing'));
+  assert.match(found.detached, /^[0-9a-f]{40}$/);
+  assert.notEqual(git('symbolic-ref', '-q', 'HEAD').status, 0);
+});
+
+test('a detached issue worktree blocks the step instead of starting again', () => {
+  const step = decide({ issue: started, pr: pr({ reviews: [review('fixes')] }), tree: tree({ branch: null, detached: head }), checks: green });
+  assert.equal(step.do, undefined);
+  assert.match(step.blocked.reason, /\/repo\/\.worktrees\/3-add-a-thing/);
+  assert.match(step.blocked.reason, new RegExp(head));
+});
