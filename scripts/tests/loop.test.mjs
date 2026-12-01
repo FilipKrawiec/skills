@@ -101,7 +101,7 @@ function scratch(t, state = {}) {
   return { work, run, gh, log, prompt };
 }
 
-test('two dependent slices are delivered in order, each PR is ready, nothing merges, and the run log and cost are in the PR', t => {
+test('two dependent slices are delivered in order, each PR is ready with squash auto-merge pinned to its approved head, and the run log and cost are in the PR', t => {
   const { run, gh, log } = scratch(t);
   const r = run();
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -109,11 +109,24 @@ test('two dependent slices are delivered in order, each PR is ready, nothing mer
   const { prs, unexpected } = gh();
   assert.deepEqual(prs.map(p => p.ready), [true, true]);
   assert.equal(unexpected, undefined, 'the loop calls nothing beyond the gh calls the fake models');
-  assert.equal(gh().merges, undefined, 'with server-side protection (or none readable) the loop never merges');
+  assert.deepEqual(gh().merges.map(m => m.pr), [301, 302], 'auto-merge is enabled on each approved PR');
+  for (const m of gh().merges) assert.match(m.head, /^[0-9a-f]{40}$/, 'pinned to the approved head');
   for (const p of prs) {
     assert.equal(p.comments.filter(c => c.body.startsWith('cost: 0.25')).length, 2, 'one cost comment per session');
-    assert.match(p.comments.find(c => c.body.startsWith('loop run log')).body, /ready for the owner/);
+    assert.match(p.comments.find(c => c.body.startsWith('loop run log')).body, /auto-merge enabled on PR #\d+/);
   }
+});
+
+test('AUTO_MERGE=0, or the owner label on the slice, leaves the ready PR for the owner to merge', t => {
+  const off = scratch(t);
+  assert.equal(off.run(['100'], { AUTO_MERGE: '0' }).status, 0);
+  assert.equal(off.gh().merges, undefined);
+  assert.deepEqual(off.gh().prs.map(p => p.ready), [true, true]);
+  const lane = scratch(t, { subIssues: [201], issues: { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'lane:owner' }] } } });
+  const r = lane.run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(lane.gh().merges, undefined);
+  assert.match(r.stdout, /PR #301 waits for the owner to merge/);
 });
 
 test('the recipe body names no claude-only flag: they live in the per-role argument variables', () => {
@@ -279,13 +292,12 @@ test('in a public repository a verdict comment from an untrusted author is dropp
   assert.equal(gh().merges, undefined);
 });
 
-test('fallback mode (plan without branch protection) never merges either: the PR is marked ready and left for the owner', t => {
+test('fallback mode (plan without branch protection) also enables auto-merge, once the verify check has passed', t => {
   const { run, gh } = scratch(t, { plan403: true, requiredChecks: ['verify'] }); // the plan's 403 body on stdout is not a required check name
   const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(gh().merges, undefined, 'no gh pr merge runs');
+  assert.deepEqual(gh().merges.map(m => m.pr), [301, 302]);
   assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
-  assert.doesNotMatch(r.stdout, /merged/);
 });
 
 test('without an approval on the head the PR is neither ready nor merged, in either mode', t => {
@@ -300,7 +312,7 @@ test('without an approval on the head the PR is neither ready nor merged, in eit
 test('the loop and hook carry their line budgets and name no person, account or path of the author', () => {
   const lines = f => readFileSync(f, 'utf8').split('\n').length - 1;
   assert.ok(lines(recipe) + lines(hook) + lines(join(loopDir, 'check-protection.sh')) <= 150, 'loop, hook and check total 150 lines');
-  for (const f of [recipe, hook]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--auto|--admin/i, f);
+  for (const f of [recipe, hook]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--admin/i, f);
 });
 
 test('the pre-push hook refuses a push to the default branch and a force-push, and allows a feature branch', t => {
