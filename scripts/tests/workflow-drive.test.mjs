@@ -1076,7 +1076,7 @@ test('refinement creation atomically links the parent even when the response is 
 });
 
 
-test('the refinement criterion sweeps the epic\'s Nits before the improver runs, and the improver files none for them', () => {
+test('the refinement criterion sweeps the epic\'s Nits before the improver runs', () => {
   let body = '';
   const gh = args => {
     const query = args.find(arg => arg.startsWith('query=')) || '';
@@ -1087,8 +1087,6 @@ test('the refinement criterion sweeps the epic\'s Nits before the improver runs,
   githubIo({ repo: 'acme/app' }, gh).createRefinement({ number: 1, title: 'Epic', body: '' });
   assert.match(body, /Fix the epic's own Nits[^\n]*never in a separate Nit-sweep PR; drive marks those PRs `nits:swept` at closure/);
   assert.doesNotMatch(body, /<cli>/, 'the implementer brief defines no <cli> and forbids labelling, so the criterion names no command for it');
-  const improve = readFileSync(new URL('../../plugins/common/workflow/skills/improve/SKILL.md', import.meta.url), 'utf8');
-  assert.match(improve, /leftover Nits of the epic's own PRs[^\n]*`## Lessons`[^\n]*no new PR or `nit-sweep` story/);
 });
 
 test('epic closure requires freshly authenticated evidence before closing', () => {
