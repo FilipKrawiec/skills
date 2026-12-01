@@ -240,3 +240,18 @@ test('the pre-push hook refuses a push to the default branch and a force-push, a
   assert.notEqual(forced.status, 0);
   assert.match(forced.stderr, /refusing a force-push/);
 });
+
+test('with VERIFY_CMD unset the loop fails naming the variable, before any gh call or agent session', t => {
+  const { run, log, gh } = scratch(t);
+  const r = run(['100'], { VERIFY_CMD: undefined, REVIEWER_TOKEN: undefined, REVIEWER_USER: undefined });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /VERIFY_CMD is not set/);
+  assert.deepEqual(log(), []);
+  assert.deepEqual(gh().prs, []);
+});
+
+test('FIX_CMD, when set, is told to the implementer to run before the gate', t => {
+  const { run, prompt } = scratch(t);
+  assert.equal(run(['100'], { FIX_CMD: 'make fmt' }).status, 0);
+  assert.match(prompt('implementer'), /`make fmt`[^\n]*before the gate/);
+});

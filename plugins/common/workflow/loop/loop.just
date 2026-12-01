@@ -1,11 +1,13 @@
 # Thin delivery loop: `just loop <epic>` takes each open slice of an epic, in blocked-by order, through an implementer
 # session and a fresh reviewer session ($AGENT_CMD reads the prompt on stdin) to a PR marked ready for the owner. It never merges.
+# VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
 # `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3')
 export REVIEWER_ARGS_OPUS := env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --max-budget-usd 6')
-export VERIFY_CMD := env('VERIFY_CMD', 'just verify')
+export VERIFY_CMD := env('VERIFY_CMD', '')
+export FIX_CMD := env('FIX_CMD', '')
 export CAP_SECS := env('CAP_SECS', '3600')
 export GATED_PATHS_FILE := env('GATED_PATHS_FILE', '.agents/gated-paths')
 export OWNER_LABEL := env('OWNER_LABEL', 'lane:owner')
@@ -15,6 +17,7 @@ export REVIEWER_USER := env('REVIEWER_USER', '')
 loop epic dry='':
     #!/usr/bin/env bash
     set -uo pipefail
+    [ -n "$VERIFY_CMD" ] || { echo 'VERIFY_CMD is not set: export the verify command from the project AGENTS.md (for example VERIFY_CMD="<verify command>")' >&2; exit 2; }
     PROMPTS='{{source_directory()}}/../agents'
     R=$(gh repo view --json nameWithOwner --jq .nameWithOwner); DEF=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
     RUSER=$REVIEWER_USER; [ -z "$RUSER" ] && [ -n "$REVIEWER_TOKEN" ] && RUSER=$(GH_TOKEN=$REVIEWER_TOKEN gh api user --jq .login)
@@ -33,7 +36,9 @@ loop epic dry='':
         gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; }; exit 1; }
     task() { TASK=$(mktemp); OUT=$(mktemp); local c='Loop contract (it overrides any drive, brief, CLI or review-post step above): commit with plain `git commit` in this checkout; never push.'
       [ "$1" = reviewer ] && c='Loop contract (it overrides any drive, brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
-      { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\n%s\nGate: `%s`. The loop pushes, opens the PR and posts the cost comment; you do not.\n' "$2" "$c" "$VERIFY_CMD"; } >"$TASK"; }
+      { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\n%s\n' "$2" "$c"
+        [ -n "$FIX_CMD" ] && printf 'Fix: run `%s` before the gate; never hand-edit formatting.\n' "$FIX_CMD"
+        printf 'Gate: `%s`. The loop pushes, opens the PR and posts the cost comment; you do not.\n' "$VERIFY_CMD"; } >"$TASK"; }
     run() { local pid dog rc c # role args [token]: a fresh session in the worktree, stopped at CAP_SECS
       (cd "$WT" && exec env ${3:+GH_TOKEN=$3} $AGENT_CMD $2) <"$TASK" >"$OUT" 2>&1 & pid=$!
       (sleep "$CAP_SECS"; kill $pid) >/dev/null 2>&1 & dog=$!; wait $pid; rc=$?; pkill -P $dog 2>/dev/null; kill $dog 2>/dev/null
