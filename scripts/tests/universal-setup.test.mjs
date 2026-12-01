@@ -57,6 +57,12 @@ test('the README documents the optional Reviewer bot and the fallback without a 
   assert.match(s, /required review-check workflow/i);
 });
 
+test('the README states that protected mode merges only with a Reviewer account that is not the author, and that --admin is a bypass', () => {
+  const s = section(readme, '## Reviewer', '## Optional editor hook');
+  assert.match(s, /different account from the PR author and the repository owner/);
+  assert.match(s, /bypass, not an enforced gate/);
+});
+
 test('the README documents an optional editor hook that runs the AGENTS.md fix command and names no formatter', () => {
   const s = section(readme, '## Optional editor hook');
   assert.match(s, /PostToolUse/);
