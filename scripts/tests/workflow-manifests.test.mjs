@@ -47,8 +47,8 @@ test('manifest validator rejects an invocation or agent preload of a removed ski
   const root = fixture(t);
   assert.doesNotThrow(() => validateRepository(root));
   const skill = join(root, 'plugins/common/workflow/skills/improve/SKILL.md');
-  writeFileSync(skill, readFileSync(skill, 'utf8').replace('## Output', 'Then invoke `ship` to hand it off.\n\n## Output'));
-  assert.throws(() => validateRepository(root), /invokes unknown skill 'ship'/);
+  writeFileSync(skill, readFileSync(skill, 'utf8').replace('# Improve\n', '# Improve\n\nThen invoke `vcs` to hand it off.\n'));
+  assert.throws(() => validateRepository(root), /invokes unknown skill 'vcs'/);
   cpSync(join(ROOT, 'plugins/common/workflow/skills/improve/SKILL.md'), skill);
   const agent = join(root, 'plugins/common/workflow/agents/implementer.md');
   writeFileSync(agent, readFileSync(agent, 'utf8').replace('  - tdd\n', '  - tdd\n  - vcs\n'));
