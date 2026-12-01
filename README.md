@@ -25,18 +25,18 @@ Works on any GitHub repository, in any language, with any agent that reads a pro
 
 ### 1. Install the plugin
 
-In Claude Code, add this repository as a marketplace and install both packages (`<owner>/skills` is the GitHub path of this repository, shown in the page URL):
+In Claude Code, add this repository as a marketplace and install both packages:
 
 ```text
-/plugin marketplace add <owner>/skills
-/plugin install core@skills
-/plugin install workflow@skills
+/plugin marketplace add FilipKrawiec/skills
+/plugin install filipkrawiec-core@filipkrawiec
+/plugin install filipkrawiec-workflow@filipkrawiec
 ```
 
-Then check out this repository once, anywhere, for the loop files; the later steps call that checkout `$LIB`:
+These IDs are renamed in #878; until then they are the working commands. Then check out this repository once, anywhere, for the loop files; the later steps call that checkout `$LIB`:
 
 ```bash
-git clone https://github.com/<owner>/skills "$HOME/.skills" && export LIB="$HOME/.skills"
+git clone https://github.com/FilipKrawiec/skills "$HOME/.skills" && export LIB="$HOME/.skills"
 ```
 
 For another host, point it at `$LIB/plugins/common/core/skills` and `$LIB/plugins/common/workflow/skills`; the skills are plain Markdown.
@@ -129,7 +129,7 @@ To run the project's fix command after every edit, add this to `.claude/settings
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
-        "hooks": [{ "type": "command", "command": "cmd=$(sed -n 's/^- Fix: `\\([^`]*\\)`.*/\\1/p' AGENTS.md | head -1); [ -n \"$cmd\" ] && FILES=$(git diff --name-only) sh -c \"$cmd\" || true" }]
+        "hooks": [{ "type": "command", "command": "cmd=$(sed -n 's/^- Fix: `\\([^`]*\\)`.*/\\1/p' AGENTS.md | head -1); [ -n \"$cmd\" ] && FILES=$(git ls-files -m -o --exclude-standard) sh -c \"$cmd\" || true" }]
       }
     ]
   }
