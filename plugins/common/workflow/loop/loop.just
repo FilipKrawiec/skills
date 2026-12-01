@@ -7,6 +7,7 @@ export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medi
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3')
 export REVIEWER_ARGS_OPUS := env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --max-budget-usd 6')
 export VERIFY_CMD := env('VERIFY_CMD', '')
+export VERIFY_CHECK := env('VERIFY_CHECK', 'verify')
 export FIX_CMD := env('FIX_CMD', '')
 export CAP_SECS := env('CAP_SECS', '3600')
 export GATED_PATHS_FILE := env('GATED_PATHS_FILE', '.agents/gated-paths')
@@ -49,20 +50,26 @@ loop epic dry='':
     verdict() { gh pr view "$PR" --json comments --jq "[.comments[]|select(.body|startswith(\"<!-- loop:verdict head=$1 \"))|select(env.PUB!=\"true\" or ((\" \"+.author.login+\" \")|inside(env.TRUST)))]|last // empty|$2"; }
     approved() { local tok # the verdict for this head
       read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ]; }
-    checks() { local i n=${CHECK_POLLS:-60} f=--required; [ -z "${REQ//[$' \n']/}" ] && { [ "${REQUIRED_CHECKS:-}" = none ] && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; }; f=; } # none known: wait for the PR's own checks, unless REQUIRED_CHECKS=none (no CI: the local gate)
-      for i in $(seq "$n"); do [ "$(gh pr checks "$PR" $f --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
-      gh pr checks "$PR" $f --watch >/dev/null 2>&1; }
+    checks() { local i b n=${CHECK_POLLS:-60} # a required check is watched; with none known only the $VERIFY_CHECK check counts, not every PR check
+      if [ -z "${REQ//[$' \n']/}" ]; then [ "${REQUIRED_CHECKS:-}" = none ] && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # REQUIRED_CHECKS=none: no CI, the local gate
+        for ((i=0; i<n; )); do b=$(gh pr checks "$PR" --json name,bucket --jq '.[]|select(.name==env.VERIFY_CHECK)|.bucket' 2>/dev/null | head -1)
+          case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 1; fi
+      for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
+      gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
     slices=''; DONE=(); for s in $(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|"\(.number):\(.user.login)"'); do
       [ "$PUB" = true ] && ! trusted "${s#*:}" && ! owner_approved "${s%%:*}" && { echo "skipped #${s%%:*}: untrusted author (public repository)"; continue; }; slices+=" ${s%%:*}"; done
     while :; do n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && base=loop/$b || ok=0; done
         [ $ok = 1 ] && { n=$s; break; }; done
-      [ -z "$n" ] && break; PR=''; LOG=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n
-      git fetch -q origin && git worktree add -q -B "$BR" "$WT" "${base:-origin/$DEF}" || exit 1
+      [ -z "$n" ] && break; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
+      git fetch -q origin || exit 1 # resume: an existing worktree, local branch or pushed branch is reused, and so is its PR
+      if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
+      else git show-ref -q --verify "refs/remotes/origin/$BR" && src=origin/$BR; git worktree add -q -b "$BR" "$WT" "$src" || exit 1; fi
       iss=$(gh issue view "$n" --json number,title,body --jq '"Issue #\(.number): \(.title)\n\n\(.body)"'); fb=$iss; say "slice #$n: implementer on $BR"
       for round in 1 2; do bad=''; task implementer "$fb"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
         [ "$(git -C "$WT" rev-list --count "${base:-origin/$DEF}..HEAD")" -gt 0 ] || stop "the implementer made no commit"
-        git -C "$WT" push -q -u origin "$BR" || stop "push refused"; head=$(git -C "$WT" rev-parse HEAD)
+        head=$(git -C "$WT" rev-parse HEAD); [ "$head" != "$prev" ] || stop "no fix commit on ${head:0:8}"; prev=$head
+        git -C "$WT" push -q -u origin "$BR" || stop "push refused"
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
         post; checks && say "round $round: required check passed on ${head:0:8}" || { say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1; }
