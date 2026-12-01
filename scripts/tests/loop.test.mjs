@@ -17,7 +17,7 @@ const a = process.argv.slice(2); const flag = n => { const i = a.indexOf(n); ret
 const pos = a.filter((x, i) => !x.startsWith('-') && !(i > 0 && a[i - 1].startsWith('--') && !['--draft','--paginate','--name-only','--watch','--required'].includes(a[i - 1])));
 const save = () => fs.writeFileSync(file, JSON.stringify(s));
 const out = json => { const jq = flag('--jq'); if (!jq) return console.log(JSON.stringify(json)); const r = spawnSync('jq', ['-r', jq], { input: JSON.stringify(json), encoding: 'utf8' }); process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.status); };
-const login = process.env.GH_LOGIN || (process.env.GH_TOKEN ? 'rev-bot' : 'solo');
+const login = process.env.GH_LOGIN || 'solo';
 const pr = n => s.prs.find(p => p.number === Number(n));
 const [c1, c2] = pos;
 if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE' });
@@ -216,15 +216,11 @@ test('a session that overruns the cap is stopped', t => {
   assert.equal(log().length, 1);
 });
 
-test('a reviewer identity is optional: with REVIEWER_TOKEN only that account approves, and the token reaches the reviewer session alone', t => {
-  const accepted = scratch(t);
-  assert.equal(accepted.run(['100'], { REVIEWER_TOKEN: 'tok' }).status, 0);
-  assert.ok(accepted.log().filter(l => l.startsWith('reviewer')).every(l => l.includes('token=tok')));
-  assert.ok(accepted.log().filter(l => l.startsWith('implementer')).every(l => !l.includes('token=')));
-  const refused = scratch(t);
-  const r = refused.run(['100'], { REVIEWER_TOKEN: 'tok', REVIEWER_USER: 'someone-else' });
-  assert.notEqual(r.status, 0, 'an approval from another account does not count');
-  assert.equal(refused.gh().prs[0].ready, false);
+test('one identity runs every session: no token is handed to any role, and the loop names no reviewer account variable', t => {
+  const { run, log } = scratch(t);
+  assert.equal(run().status, 0);
+  assert.ok(log().every(l => !l.includes('token=') || l.includes('token=none')));
+  assert.doesNotMatch(readFileSync(recipe, 'utf8'), /REVIEWER_(TOKEN|USER|LOGIN)/);
 });
 
 const PUB_STATE = { visibility: 'PUBLIC', blockedBy: {}, subIssues: [201, 202, 203, 204, 205], issues: Object.fromEntries([[100, 'o'], [201, 'o'], [202, 'mallory'], [203, 'mallory'], [204, 'mallory'], [205, 'ann']].map(([n, u]) => [n, { number: n, title: `t${n}`, body: `Do ${n}`, state: 'open', user: { login: u } }])),
@@ -253,23 +249,22 @@ test('in a public repository a verdict comment from an untrusted author is dropp
   assert.equal(gh().merges, undefined);
 });
 
-test('fallback mode (plan without branch protection): merge only through gh pr merge, at the exact head, after approval and green checks', t => {
+test('fallback mode (plan without branch protection) never merges either: the PR is marked ready and left for the owner', t => {
   const { run, gh } = scratch(t, { plan403: true, requiredChecks: ['ci'] }); // the plan's 403 body on stdout is not a required check name
   const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.ok(gh().merges, r.stdout + JSON.stringify(gh().unexpected));
-  assert.equal(gh().merges.length, 2);
-  assert.ok(gh().merges.every(m => /^[0-9a-f]{40}$/.test(m.head)), 'the merge is pinned to the reviewed head');
-  assert.match(r.stdout, /merged #301 at [0-9a-f]{8} \(fallback mode\)/);
+  assert.equal(gh().merges, undefined, 'no gh pr merge runs');
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  assert.doesNotMatch(r.stdout, /merged/);
 });
 
-test('fallback mode refuses to merge without an approval on the head or with a failing required check', t => {
-  const changes = scratch(t, { plan403: true });
-  assert.notEqual(changes.run(['100'], { FAKE_VERDICT: 'changes' }).status, 0);
-  assert.equal(changes.gh().merges, undefined);
-  const red = scratch(t, { plan403: true, requiredChecks: ['verify'], checksFail: true });
-  assert.notEqual(red.run(['100'], { REQUIRED_CHECKS: '' }).status, 0);
-  assert.equal(red.gh().merges, undefined);
+test('without an approval on the head the PR is neither ready nor merged, in either mode', t => {
+  for (const state of [{}, { plan403: true }]) {
+    const s = scratch(t, state);
+    assert.notEqual(s.run(['100'], { FAKE_VERDICT: 'changes' }).status, 0);
+    assert.equal(s.gh().merges, undefined);
+    assert.equal(s.gh().prs[0].ready, false);
+  }
 });
 
 test('the loop and hook carry their line budgets and name no person, account or path of the author', () => {
@@ -295,7 +290,7 @@ test('the pre-push hook refuses a push to the default branch and a force-push, a
 
 test('with VERIFY_CMD unset the loop fails naming the variable, before any gh call or agent session', t => {
   const { run, log, gh } = scratch(t);
-  const r = run(['100'], { VERIFY_CMD: undefined, REVIEWER_TOKEN: undefined, REVIEWER_USER: undefined });
+  const r = run(['100'], { VERIFY_CMD: undefined });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /VERIFY_CMD is not set/);
   assert.deepEqual(log(), []);
