@@ -4,7 +4,7 @@ Keep related fixes, implementation, tests and docs in one bounded, independently
 
 ## Consolidate unstarted duplicates
 
-The planner (or `refine`) merges unstarted issues that share an outcome, never a started issue, one with an open PR, issues in different epics without a shared outcome, or anything under `lane:owner`. Carry every outcome, criterion, dependency, decision and milestone into one canonical issue N, comment where each went, append `<!-- workflow:consolidated-into N -->` to each other body and close it as not planned. A dependency on a closed one then follows N, never an owner step. Only a started or `lane:owner` duplicate needs owner authority. `drive` sends overlapping unstarted issues (shared epic, overlapping `scope` paths) to the planner before it starts one, and reports what merged.
+The planner merges unstarted issues that share an outcome, never a started issue, one with an open PR, issues in different epics without a shared outcome, or anything under `lane:owner`. Carry every outcome, criterion, dependency, decision and milestone into one canonical issue N, comment where each went, append `<!-- workflow:consolidated-into N -->` to each other body and close it as not planned. A dependency on a closed one then follows N, never an owner step. Only a started or `lane:owner` duplicate needs owner authority. `drive` sends overlapping unstarted issues (shared epic, overlapping `scope` paths) to the planner before it starts one, and reports what merged.
 
 ## Close without its own PR
 

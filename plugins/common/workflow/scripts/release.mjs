@@ -64,14 +64,12 @@ function manifestPaths(root) {
   const paths = [];
   for (const name of commonPackages(root)) {
     const directory = resolve(root, 'plugins/common', name);
-    for (const path of ['package-metadata.json', 'plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
+    for (const path of ['package-metadata.json', '.claude-plugin/plugin.json']) {
       const full = resolve(directory, path);
       if (existsSync(full)) paths.push(relative(root, full));
     }
   }
-  for (const path of ['.claude-plugin/marketplace.json', '.agents/plugins/marketplace.json', '.agents/plugins.json']) {
-    if (existsSync(resolve(root, path))) paths.push(path);
-  }
+  if (existsSync(resolve(root, '.claude-plugin/marketplace.json'))) paths.push('.claude-plugin/marketplace.json');
   return paths;
 }
 export function performRelease({ bump = 'auto', message, dryRun = false, root = ROOT } = {}) {

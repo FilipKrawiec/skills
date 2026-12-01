@@ -1,18 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { validateRepository } from '../../plugins/common/workflow/scripts/manifests.mjs';
+import { syncManifests, validateRepository } from '../../plugins/common/workflow/scripts/manifests.mjs';
 
 const ROOT = resolve(new URL('../..', import.meta.url).pathname);
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'workflow-manifests-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'plugins/common'), { recursive: true });
-  mkdirSync(join(root, '.agents'), { recursive: true });
   cpSync(join(ROOT, 'plugins/common/workflow'), join(root, 'plugins/common/workflow'), { recursive: true });
-  writeFileSync(join(root, '.agents/plugins.json'), JSON.stringify({ entries: [{ path: 'plugins/common' }] }));
   return root;
 }
 
@@ -22,11 +20,11 @@ test('manifest validator accepts the current repository definitions', () => {
 
 test('manifest validator detects metadata drift in a package manifest', t => {
   const root = fixture(t);
-  const path = join(root, 'plugins/common/workflow/.codex-plugin/plugin.json');
+  const path = join(root, 'plugins/common/workflow/.claude-plugin/plugin.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
-  manifest.keywords = [...(manifest.keywords || []), 'drift'];
+  manifest.description = `${manifest.description} drift`;
   writeFileSync(path, JSON.stringify(manifest, null, 2));
-  assert.throws(() => validateRepository(root), /must match package keywords/);
+  assert.throws(() => validateRepository(root), /must match package description/);
 });
 
 test('manifest validator rejects broken relative links', t => {
@@ -53,4 +51,14 @@ test('manifest validator rejects an invocation or agent preload of a removed ski
   const agent = join(root, 'plugins/common/workflow/agents/implementer.md');
   writeFileSync(agent, readFileSync(agent, 'utf8').replace('  - tdd\n', '  - tdd\n  - vcs\n'));
   assert.throws(() => validateRepository(root), /preloads unknown skill 'vcs'/);
+});
+
+test('sync writes the Claude manifests only and validation rejects a Codex or Antigravity leftover', t => {
+  const root = fixture(t);
+  const quiet = console.log; console.log = () => {};
+  try { syncManifests(root); } finally { console.log = quiet; }
+  for (const path of ['plugins/common/workflow/plugin.json', 'plugins/common/workflow/.codex-plugin', '.agents/plugins.json', '.agents/plugins/marketplace.json']) assert.equal(existsSync(join(root, path)), false, path);
+  assert.doesNotThrow(() => validateRepository(root));
+  mkdirSync(join(root, 'plugins/common/workflow/.codex-plugin'));
+  assert.throws(() => validateRepository(root), /package root may hold only/);
 });

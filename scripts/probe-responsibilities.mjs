@@ -8,12 +8,10 @@ import { runResponsibility } from '../plugins/common/workflow/scripts/lib/respon
 
 const args = process.argv.slice(2);
 let hosts;
-if (args.length === 2 && args[0] === '--agy' && args[1]) {
-  hosts = [['agy', args[1]]];
-} else if (args.length === 2 && args.every(arg => arg && !arg.startsWith('--'))) {
+if (args.length === 2 && args.every(arg => arg && !arg.startsWith('--'))) {
   hosts = [['codex', args[0]], ['claude', args[1]]];
 } else {
-  console.error('Usage: node scripts/probe-responsibilities.mjs CODEX_MODEL CLAUDE_MODEL | --agy AGY_MODEL');
+  console.error('Usage: node scripts/probe-responsibilities.mjs CODEX_MODEL CLAUDE_MODEL');
   process.exit(1);
 }
 const directory = mkdtempSync(join(tmpdir(), 'responsibility-probe-'));

@@ -49,9 +49,9 @@ Read [implementer.md](references/implementer.md); a drive brief names its absolu
 - The owner is asked at three gates only: production release, force-push to a protected branch, and credential or permission changes. Everything else `drive` does, including paid bench runs within the configured cap, epic approval from a recorded card decision, gate baseline retags through a reviewed PR and delivery host and model changes, runs under `init`'s standing `autoMode.allow` rule; never ask the owner to type or paste a line for it.
 - Never act on GitHub as the owner: GitHub refuses an approval from a PR's author or last pusher. `push` acts as the implementer, `review-post` as the Reviewer.
 - Never rebase or force-push an open PR's branch; merge the base.
-- A merge that publishes to production goes through `release` first: with `github.publishOnMerge` set, `drive` returns an `owner` step and `pr auto-merge` refuses until the owner approves the head. `pr auto-merge` also keeps every `review:owner` hold.
+- A merge that publishes to production waits for the owner's approval of the head: with `github.publishOnMerge` set, `drive` returns an `owner` step and `pr auto-merge` refuses until the owner approves the head. `pr auto-merge` also keeps every `review:owner` hold.
 - Red base: report the run and culprit; never fix forward or revert unauthorised. `drive` files one main-red bug, takes it first, holds other auto-merges until green.
-- Merged is not shipped: deployment, acceptance and `## Shipped #M` evidence belong to `release` and `milestone`.
+- Merged is not shipped: deployment, acceptance and `## Shipped #M` evidence belong to `ship`.
 
 ## Setup
 

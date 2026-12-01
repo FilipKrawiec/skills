@@ -4,7 +4,7 @@ Keep this public library compact and portable. Put procedures in skills and use 
 
 ## Authoring
 
-Read [writing-great-skill](plugins/common/authoring/skills/writing-great-skill/SKILL.md) before editing skills, agent rules or manifests. Name the observed failure or owner correction, place the rule with its procedure owner and delete instructions the agent would follow untold.
+Before editing skills, agent rules or manifests, name the observed failure or owner correction, place the rule with its procedure owner and delete instructions the agent would follow untold.
 
 ```text
 plugins/common/<package>/skills/<skill>/
@@ -30,15 +30,9 @@ Run `just verify` once on completed changes. CI runs the same unit fixtures and 
 
 The workflow CLI entry `plugins/common/workflow/scripts/workflow.mjs` only parses commands and takes locks. Its modules in `scripts/lib/` import downward only: `core` (process, Git, config, GitHub metadata, flags, the implementer check) ← `board` (scope packets, PR records, Reviewer approval, board status) ← `pr` ← `state` ← `drive`; `issues` builds on `board`, `vcs` (commit, push, review context) on `issues`, and `worktrees` on `core`. Tests import each name on its own line from the module that defines it.
 
-Every package's `package-metadata.json` owns its identity/version. `just sync-manifests` generates common host manifests and marketplace catalogs. Keep versions unified; do not hand-edit generated manifests.
+Every package's `package-metadata.json` owns its identity/version. `just sync-manifests` generates the Claude manifests and marketplace catalog. Keep versions unified; do not hand-edit generated manifests.
 
 Deliver through `drive <issue>` as the `deliver` skill describes: it opens the draft PR, one reviewer runs `review` in one pass, the implementer fixes Blocker and Important findings, and `drive` marks the PR ready and turns on squash auto-merge. Optional suggestions may remain follow-ups; merge approval is not production approval.
-
-## Local installation
-
-Use the host's direct local plugin loading or `just link-agy`; linking does not establish that a host loads or executes every component. Run `just validate-agy` and inspect `agy plugin list --json` and `agy agent` after installation. The workflow hook does not load in Antigravity; never treat it as a security boundary. Antigravity is advisory only (its Gemini Flash reviewer approved two defective PRs in the 2026-11-16 dry run): it supports a configured native `devops` risk session, and configuration validation refuses it as `reviewer`, `implementer` or `freshImplementer`; other delivery responsibilities stop until verified. See the [host portability audit](docs/records/2026-11-14-library-host-portability.md) for earlier evidence. The latter uses `AGY_IDE_PLUGIN_DIR`, links only this repository's common packages, replaces existing symlinks and refuses real paths. Test installation against a temporary destination, not a user's home. No automatic refresh hooks, copies or sibling discovery run on commit/merge.
-
-If an earlier installation configured this repository's removed hooks, first inspect `git config --local --get core.hooksPath`; when it points to the old `scripts/git-hooks`, remove that setting with `git config --local --unset core.hooksPath`. Preserve unrelated custom hooks. Explicitly migrate old copied plugin directories before linking; the command will not delete them.
 
 ## Releases
 

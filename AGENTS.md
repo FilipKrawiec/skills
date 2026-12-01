@@ -7,12 +7,6 @@ active_skills:
   - spec
   - plan
   - improve
-  - writing-great-skill
-  - explore
-  - milestone
-  - release
-  - health
-  - pair
 
 build_tools:
   just:
@@ -63,13 +57,12 @@ This is a public repository. Do not add proprietary, client, or secret material 
 ## Architectural Decisions
 
 `docs/adr/001-provider-neutral-project-verification.md` is the single current ADR baseline. See `docs/adr/README.md`.
-See `docs/CONCEPTS.md` for the core architecture and concept guide.
 See `CONTRIBUTING.md` for maintainer and skill authoring workflows.
 
 ## Layout
 
-- `plugins/common/*/skills/`: Canonical portable skill implementations (YAML and Markdown formats for cross-agent compatibility with Codex, Claude, etc.)
-- `docs/`: Concepts (`docs/CONCEPTS.md`), ADRs (`docs/adr/`), and durable project records
+- `plugins/common/*/skills/`: Canonical portable skill implementations (YAML and Markdown formats for cross-agent compatibility)
+- `docs/`: ADRs (`docs/adr/`), delivery measurement and durable project records
 
 ## Editing Rules
 
@@ -85,4 +78,4 @@ See `CONTRIBUTING.md` for maintainer and skill authoring workflows.
 - Tell the owner only when `drive` returns an owner step or the PR is ready with auto-merge on. Optional review suggestions do not block delivery.
 - A fresh Reviewer, on Opus at medium effort at every risk (owner decision 2026-11-17 after the #613 bench), is the engineering merge gate; `review` records its exact-head decision through the configured GitHub reviewer identity, and that approval merges at every risk. Routine eligible merges are delegated. Owner rules add approval for reserved effects; they never replace independent review. The Reviewer bot is the sole code owner: the owner keeps admin override on any PR and gets a merge notice when a policy path changes (`.github/CODEOWNERS`, `.github/workflows/`, `.agents/config.json`, a recorded decision). AGY is advisory only, never reviewer or implementer. A recorded decision in `scripts/tests/workflow-decisions.test.mjs` changes only when the owner records a new one first. Force-pushing protected/default branches still requires explicit owner authority. Preserve GitHub protections; never claim they enforce a named reviewer without inspecting effective rules.
 
-- Production requires owner approval of the demonstrated artifact and configuration, not merely merge approval. Hold stable publication (the `release` skill stops that stage) until native promotion controls exist.
+- Production requires owner approval of the demonstrated artifact and configuration, not merely merge approval. Hold stable publication until native promotion controls exist.

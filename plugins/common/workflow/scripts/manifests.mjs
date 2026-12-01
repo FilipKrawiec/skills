@@ -8,9 +8,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const SKILL_NAME = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const REFERENCE_NAME = /^[a-z0-9][a-z0-9-]*\.md$/;
 const ALLOWED_FRONTMATTER = new Set(['name', 'description', 'license', 'compatibility', 'metadata', 'disable-model-invocation', 'allowed-tools']);
-const CODEX_FIELDS = ['author', 'homepage', 'repository', 'license', 'keywords', 'interface'];
-const AGY_FIELDS = ['author', 'homepage', 'repository', 'license', 'keywords'];
-const ROOT_ENTRIES = new Set(['.claude-plugin', '.codex-plugin', 'agents', 'hooks', 'loop', 'package-metadata.json', 'plugin.json', 'scripts', 'skills']);
+const ROOT_ENTRIES = new Set(['.claude-plugin', 'agents', 'hooks', 'loop', 'package-metadata.json', 'scripts', 'skills']);
 const PROVIDER = /\b(claude|anthropic|codex|openai|chatgpt|gpt-?\d|gemini|antigravity|copilot|cursor)\b/i;
 
 export function fail(message) { throw new Error(message); }
@@ -98,13 +96,7 @@ function commonPackages(root) {
 }
 function expectedManifests(metadata) {
   const identity = { name: metadata.name, description: metadata.description, version: metadata.version };
-  const host = { ...identity, skills: './skills/' };
-  const select = fields => Object.fromEntries(fields.filter(field => metadata[field] !== undefined).map(field => [field, metadata[field]]));
-  return {
-    'plugin.json': { ...identity, ...select(AGY_FIELDS) },
-    '.claude-plugin/plugin.json': host,
-    '.codex-plugin/plugin.json': { ...host, ...select(CODEX_FIELDS) },
-  };
+  return { '.claude-plugin/plugin.json': { ...identity, skills: './skills/' } };
 }
 // Hooks may only guard tool calls (PreToolUse commands); a skill's rules live in its SKILL.md, never in injected context.
 function validateGuardHooks(packageRoot, root) {
@@ -128,11 +120,8 @@ function validatePackage(metadataPath, expectedName, root) {
   for (const [manifest, expected] of Object.entries(expectedManifests(metadata))) {
     const path = resolve(packageRoot, manifest);
     const actual = json(path);
-    const fields = new Set(Object.keys(expected));
-    if (manifest === '.codex-plugin/plugin.json') CODEX_FIELDS.forEach(field => fields.add(field));
-    if (manifest === 'plugin.json') AGY_FIELDS.forEach(field => fields.add(field));
-    for (const field of fields) if (!isDeepStrictEqual(actual[field], expected[field])) fail(`${rel(path, root)} must match package ${field}`);
-    if (manifest !== 'plugin.json' && ('hooks' in actual || existsSync(resolve(dirname(path), 'hooks.json')))) fail(`${rel(dirname(path), root)} must not declare hooks; a skill's rules live in its SKILL.md`);
+    for (const field of Object.keys(expected)) if (!isDeepStrictEqual(actual[field], expected[field])) fail(`${rel(path, root)} must match package ${field}`);
+    if ('hooks' in actual || existsSync(resolve(dirname(path), 'hooks.json'))) fail(`${rel(dirname(path), root)} must not declare hooks; a skill's rules live in its SKILL.md`);
   }
   const allowed = new Set([...ROOT_ENTRIES, '.DS_Store']);
   const extras = readdirSync(packageRoot).filter(name => !allowed.has(name));
@@ -153,7 +142,7 @@ export function validateRepositoryReleaseVersion(root = ROOT) {
   const versions = new Set();
   for (const metadataPath of commonPackages(root)) {
     const pkg = dirname(metadataPath);
-    for (const path of [metadataPath, resolve(pkg, 'plugin.json'), resolve(pkg, '.claude-plugin/plugin.json'), resolve(pkg, '.codex-plugin/plugin.json')]) {
+    for (const path of [metadataPath, resolve(pkg, '.claude-plugin/plugin.json')]) {
       const version = json(path).version;
       if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) fail(`${rel(path, root)} must define a semantic release version`);
       versions.add(version);
@@ -166,7 +155,7 @@ export function syncManifests(root = ROOT) {
   const versions = new Set(packages.map(path => json(path).version).filter(Boolean));
   if (versions.size !== 1) fail(`Cannot sync: found multiple versions across package-metadata.json: ${JSON.stringify([...versions].sort())}`);
   const version = [...versions][0];
-  const claude = [], codex = [];
+  const claude = [];
   let synced = 0;
   for (const metadataPath of packages) {
     const pkg = dirname(metadataPath);
@@ -183,14 +172,9 @@ export function syncManifests(root = ROOT) {
     const source = `./${relative(root, pkg).split(sep).join('/')}`;
     const repo = metadata.repository || 'https://github.com/FilipKrawiec/skills';
     claude.push({ name, description, category: 'development', source, homepage: repo });
-    codex.push({ name, source: { source: 'local', path: source }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'Engineering' });
   }
-  for (const [path, plugins] of [[resolve(root, '.claude-plugin/marketplace.json'), claude], [resolve(root, '.agents/plugins/marketplace.json'), codex]]) {
-    if (!existsSync(path)) continue;
-    const data = json(path); data.plugins = plugins; writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`); synced++;
-  }
-  const agy = resolve(root, '.agents/plugins.json');
-  if (existsSync(dirname(agy))) { writeFileSync(agy, `${JSON.stringify({ entries: [{ path: 'plugins/common' }] }, null, 2)}\n`); synced++; }
+  const marketplace = resolve(root, '.claude-plugin/marketplace.json');
+  if (existsSync(marketplace)) { const data = json(marketplace); data.plugins = claude; writeFileSync(marketplace, `${JSON.stringify(data, null, 2)}\n`); synced++; }
   console.log(`Synchronized ${synced} manifest files to release version ${version}.`);
 }
 // A skill named by an invocation or preloaded by an agent definition must exist, so removing a skill cannot leave a dangling call.
@@ -223,8 +207,6 @@ export function validateRepository(root = ROOT) {
   }
   validateSkillReferences(packages, root);
   for (const retired of [resolve(root, 'plugins/common/orchestration'), resolve(root, 'spec/autonomous-sdlc'), resolve(root, 'archive/autonomous-sdlc')]) if (existsSync(retired)) fail(`retired orchestration material remains at ${rel(retired, root)}`);
-  const agy = resolve(root, '.agents/plugins.json');
-  if (!existsSync(agy) || !Array.isArray(json(agy).entries) || !json(agy).entries.some(entry => entry?.path === 'plugins/common' || entry?.path === './plugins/common')) fail(`${rel(agy, root)} must declare 'plugins/common' in entries`);
   validateRepositoryReleaseVersion(root);
   validateRepositoryMarkdown(root);
   console.log('Plugin validation passed.');

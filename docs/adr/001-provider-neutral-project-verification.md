@@ -26,7 +26,7 @@ A script for every contract or role would turn this library into another runtime
 
 ## Consequences
 
-- `milestone`, `release` and `health` own their distinct procedures; existing delivery and doctrine skills remain their leaf tools.
+- `build`, `ship` and `improve` own their distinct procedures; existing delivery and doctrine skills remain their leaf tools.
 - Always-needed instructions stay in the owning `SKILL.md`; references are conditional branches, not shared/injected procedures.
 - Consuming projects promote exact candidates through their native production controls. This plugin library releases on every verified push to `main` (see `docs/records/2026-10-19-release-on-main.md`), since hosts install only released versions.
 - Engineering guidance can improve independently; weakening authority, credentials, release or quality gates requires owner approval by effect, regardless of filename.
