@@ -360,6 +360,18 @@ export function approveReady({ root, repo, login, pr, sha, round }) {
     if (!threads.pageInfo.hasNextPage) for (const thread of reviewerThreads(threads, login, true, new Set())) resolveThread(thread, options);
   } catch (error) { console.error(`Warning: approval posted, but could not resolve the Reviewer's Nit threads on #${pr} (${String(error.message).replace(/\s+/g, ' ').slice(0, 200)}).`); }
 }
+// Removes `review:owner` only when its latest labeling came from the Reviewer and the owner recorded no decision, so an owner's hold is never erased.
+function liftOwnHold(repo, pr, login, owner, options) {
+  try {
+    const decisions = String(run('gh', ['api', '--hostname', 'github.com', `repos/${repo}/issues/${pr}/comments`, '--paginate', '--jq', '.[] | "\\(.user.login) \\(.body | split("\\n")[0])"'], options)).split('\n');
+    if (decisions.some(line => owner && line.toLowerCase().startsWith(`${owner.toLowerCase()} <!-- workflow:owner-decision `))) return;
+    const events = String(run('gh', ['api', '--hostname', 'github.com', `repos/${repo}/issues/${pr}/events`, '--paginate', '--jq', '.[] | select(.label.name == "review:owner") | "\\(.event) \\(.actor.login)"'], options)).split('\n').filter(Boolean);
+    const [event, actor] = (events.at(-1) || '').split(' ');
+    if (event !== 'labeled' || actor?.toLowerCase() !== login.toLowerCase()) return;
+    run('gh', ['pr', 'edit', pr, '--repo', `github.com/${repo}`, '--remove-label', 'review:owner'], options);
+    console.log(`Lifted the Reviewer's own review:owner hold on #${pr}`);
+  } catch { console.error(`Warning: review posted, but could not lift the Reviewer's own review:owner on #${pr}.`); }
+}
 export function reviewPost(args) {
   const { root, lanes } = config();
   const login = lanes.reviewer;
@@ -418,6 +430,8 @@ export function reviewPost(args) {
     if (approve && verdictIn(o.body) === 'owner') {
       try { run('gh', ['pr', 'edit', pr, '--repo', `github.com/${repo}`, '--add-label', 'review:owner'], options); } catch { console.error(`Warning: review posted, but could not add review:owner to #${pr}; add it by hand.`); }
     }
+    // A later ready approval lifts the Reviewer's own hold; a hold anyone else (the owner) placed stays.
+    if (approve && verdictIn(o.body) === 'ready') liftOwnHold(repo, pr, login, lanes.owner, options);
     // The inline Nit and Pre-existing notes of this review are open threads now; the posted verdict stands if resolving them fails.
     if (approve) {
       try {

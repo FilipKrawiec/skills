@@ -53,6 +53,8 @@ if (args[0] === 'auth' && args[1] === 'token') {
   out(JSON.parse(process.env.BRANCH_RULES));
 } else if (args[0] === 'api') {
   if (process.env.GH_TOKEN !== 'SECRET_TOKEN') process.exit(1);
+  if (process.env.ISSUE_COMMENTS !== undefined && args.some(arg => /^repos\\/acme\\/app\\/issues\\/\\d+\\/comments$/.test(arg))) { process.stdout.write(process.env.ISSUE_COMMENTS); process.exit(0); }
+  if (process.env.ISSUE_EVENTS && args.some(arg => /^repos\\/acme\\/app\\/issues\\/\\d+\\/events$/.test(arg))) { process.stdout.write(process.env.ISSUE_EVENTS); process.exit(0); }
   if (args.some(arg => /^repos\\/acme\\/app\\/pulls\\/\\d+\\/files/.test(arg))) { out([JSON.parse(process.env.PR_FILES || '[{"filename":"a.txt","patch":"@@ -0,0 +1,5 @@\\\\n+1\\\\n+2\\\\n+3\\\\n+4\\\\n+5"}]')]); process.exit(0); }
   const review = args.find(arg => /^repos\\/acme\\/app\\/pulls\\/\\d+\\/reviews$/.test(arg));
   if (review) {
