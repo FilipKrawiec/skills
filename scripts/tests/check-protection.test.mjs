@@ -12,7 +12,7 @@ const FAKE_GH = `#!/usr/bin/env node
 const f = JSON.parse(require('fs').readFileSync(process.env.GH_FIXTURE, 'utf8'));
 const a = process.argv.slice(2); const path = a[1] || '';
 if (a[0] === 'repo') console.log('main');
-else if (path.endsWith('/protection')) { if (!f.classic) process.exit(1); console.log(JSON.stringify(f.classic)); }
+else if (path.endsWith('/protection')) { if (f.plan403) console.error('Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)'); if (!f.classic) process.exit(1); console.log(JSON.stringify(f.classic)); }
 else if (path.includes('/rules/branches/')) console.log(JSON.stringify(f.rules || []));
 else if (path.endsWith('/CODEOWNERS') && f.codeowners && path.includes('.github')) console.log(Buffer.from(f.codeowners).toString('base64'));
 else process.exit(1);
@@ -81,6 +81,14 @@ test('a failing jq fails closed instead of passing', t => {
   assert.doesNotMatch(bad.stdout, /^ok/m);
   const r = run(t, { classic: classicFull }, {}, ['o/r'], true);
   assert.equal(r.status, 2);
+});
+
+test('a plan without branch protection reports fallback and passes; with protection it reports protected', t => {
+  const f = run(t, { classic: null, plan403: true });
+  assert.equal(f.status, 0, f.stdout);
+  assert.match(f.stdout, /^fallback: .*not the server/);
+  assert.match(run(t, { classic: classicFull }).stdout, /^protected\n/);
+  assert.equal(run(t, { classic: null }).status, 1, 'a plain 404 is an unprotected repository, not a fallback');
 });
 
 test('the script stays within 35 lines', () => {

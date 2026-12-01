@@ -33,6 +33,14 @@ In Claude Code, add this repository as a marketplace and install both packages:
 /plugin install filipkrawiec-workflow@filipkrawiec
 ```
 
+An agent session cannot type slash commands; the same two installs run from a shell:
+
+```bash
+claude plugin marketplace add FilipKrawiec/skills
+claude plugin install filipkrawiec-core@filipkrawiec
+claude plugin install filipkrawiec-workflow@filipkrawiec
+```
+
 These IDs are renamed in #878; until then they are the working commands. Then check out this repository once, anywhere, for the loop files; the later steps call that checkout `$LIB`:
 
 ```bash
@@ -63,11 +71,22 @@ Create `AGENTS.md` at the root of your repository. Every agent reads it; the loo
 <exemplar: the path of one well-made module and its test, to copy the style from>
 ````
 
-`Verify` must exit non-zero on any failure and be the same command your CI runs.
+`Verify` must exit non-zero on any failure and be the same command your CI runs. If you have no CI yet, add `.github/workflows/verify.yml` with a job named `verify` (the step 3 check name) that runs it:
+
+```yaml
+name: ci
+on: { pull_request: {}, push: { branches: [main] } }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: <verify command>   # install its tools first, for example with extractions/setup-just@v2
+```
 
 ### 3. Set branch protection
 
-The loop never merges: it stops at a PR ready for you, and protection makes that true. Set these on the default branch (here `main`), with one required status check named `verify` that runs your Verify command in CI:
+There are two modes, and `check-protection.sh` reports which one the repository is in. **Protected**: GitHub enforces the gate on the server. **Fallback**: the plan has no branch protection (a private repository on a free plan answers HTTP 403 "Upgrade to GitHub Pro or make this repository public"), so the loop enforces the gate itself. The fallback is not enforced server-side: anyone with write access, or a tool that ignores the hook, can still push or merge past it. Use protected mode when you can. Try the protected settings first; set these on the default branch (here `main`), with one required status check named `verify` that runs your Verify command in CI:
 
 ```bash
 R=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
@@ -85,30 +104,37 @@ gh api -X PUT "repos/$R/branches/main/protection" --input - <<'JSON'
 JSON
 ```
 
-In the web UI this is Settings, Branches, Add rule (or Rules, Rulesets): require a pull request with 1 approval, dismiss stale approvals, require approval of the most recent push, and require the status check `verify`. Then verify it:
+In the web UI this is Settings, Branches, Add rule (or Rules, Rulesets): require a pull request with 1 approval, dismiss stale approvals, require approval of the most recent push, and require the status check `verify`. If the call answers HTTP 403, skip it; the repository is in fallback mode. Either way, install the `pre-push` hook, which refuses pushes to the default branch and force-pushes (in fallback mode it is part of the gate), then verify:
 
 ```bash
+git config core.hooksPath "$LIB/plugins/common/workflow/loop"
 bash "$LIB/plugins/common/workflow/loop/check-protection.sh" "$R"
 ```
 
-It prints `ok` or `MISSING` for four settings (approval required, stale approvals dismissed, latest push approved, required check) and exits 1 if any is missing. Set `VERIFY_CHECK=<name>` if your check is not called `verify`. Add the `pre-push` hook to refuse pushes to the default branch and force-pushes: `git config core.hooksPath "$LIB/plugins/common/workflow/loop"`.
+The first line is `protected` or `fallback`. In protected mode it then prints `ok` or `MISSING` for four settings (approval required, stale approvals dismissed, latest push approved, required check) and exits 1 if any is missing; in fallback mode it exits 0. Set `VERIFY_CHECK=<name>` if your check is not called `verify`.
 
 ### 4. Run the loop
 
-Create an epic issue whose sub-issues are the slices (each with acceptance criteria; the `spec` skill writes them), then import the recipe into your `justfile` and run it:
+Create an epic issue whose sub-issues are the slices (each with acceptance criteria; the `spec` skill writes them), and link each slice to the epic:
+
+```bash
+gh api "repos/$R/issues/<epic>/sub_issues" -F sub_issue_id="$(gh api "repos/$R/issues/<slice>" --jq .id)"
+```
+
+Then import the recipe into your `justfile` and run it:
 
 ```bash
 echo "import '$LIB/plugins/common/workflow/loop/loop.just'" >> justfile
 export VERIFY_CMD='<verify command>'            # required: the loop stops with a message when unset
 export FIX_CMD='<fix command>'                  # optional: run before the gate
 export AGENT_CMD='claude -p'                    # default; any command that reads the prompt on stdin, for example 'codex exec'
-export IMPLEMENTER_ARGS='--model sonnet --effort medium --max-budget-usd 5'   # role arguments, passed to AGENT_CMD
-export REVIEWER_ARGS_SONNET='--model sonnet --effort medium --max-budget-usd 3'
+export IMPLEMENTER_ARGS='--model sonnet --effort medium --max-budget-usd 5 --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(just:*)'   # role arguments, passed to AGENT_CMD; a headless session cannot ask, so allow the tools it needs
+export REVIEWER_ARGS_SONNET='--model sonnet --effort medium --max-budget-usd 3 --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(gh:*),Bash(just:*)'
 export REVIEWER_ARGS_OPUS='--model opus --effort medium --max-budget-usd 6'   # risk:R2 and paths listed in .agents/gated-paths
 just loop <epic-number>
 ```
 
-With `AGENT_CMD='codex exec'` set the three `*_ARGS` variables to that tool's own flags, or to `''`. The loop takes each open slice in blocked-by order through an implementer session and a fresh reviewer session, pushes a `loop/<n>` branch, opens the PR, waits for the required check, and marks the PR ready once the reviewer approves. Failing that after one fix round, it labels the PR `lane:owner` and stops. `just loop <epic> <pr>` is a dry run that prints the reviewer arguments for that PR. When a PR is ready, review it yourself and ship it: ask your agent to use the `ship` skill on the PR, which merges it, closes the issue and updates the board.
+With `AGENT_CMD='codex exec'` set the three `*_ARGS` variables to that tool's own flags, or to `''`. Keep the `import` line uncommitted if you cannot push to the default branch (the hook refuses it); the loop runs from your checkout. The loop takes each open slice in blocked-by order through an implementer session and a fresh reviewer session, pushes a `loop/<n>` branch, opens the PR, waits for the required check, and marks the PR ready once the reviewer approves. Failing that after one fix round, it labels the PR `lane:owner` and stops. In protected mode it stops there and you merge; with one account, as the repository admin: `gh pr merge <pr> --squash --admin`. In fallback mode it then merges with `gh pr merge --squash --match-head-commit <reviewed head>`, only after a reviewer approval on that exact head and green required checks; otherwise it refuses and labels the PR. In a public repository the loop picks only issues written by the repository owner or by a login in `TRUSTED_AUTHORS` (space separated), or carrying an `owner:approved` label added by one of them (voided when anyone else edits the issue body afterwards), and ignores reviewer verdicts from other accounts. Other issues are reported as `skipped`. `just loop <epic> <pr>` is a dry run that prints the reviewer arguments for that PR. In protected mode, ask your agent to use the `ship` skill on a ready PR: it merges it, closes the issue and updates the board.
 
 ## Reviewer bot (optional)
 
