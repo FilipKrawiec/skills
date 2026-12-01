@@ -18,6 +18,7 @@ loop epic dry='':
     PROMPTS='{{source_directory()}}/../agents'
     R=$(gh repo view --json nameWithOwner --jq .nameWithOwner); DEF=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
     RUSER=$REVIEWER_USER; [ -z "$RUSER" ] && [ -n "$REVIEWER_TOKEN" ] && RUSER=$(GH_TOKEN=$REVIEWER_TOKEN gh api user --jq .login)
+    REQ=${REQUIRED_CHECKS-$(gh api "repos/$R/branches/$DEF/protection/required_status_checks" --jq '.contexts[]' 2>/dev/null)} # the required checks come from configuration
     reviewer_args() { # Opus for risk:R2 or a path in the gated-paths file, else Sonnet
       local f p; gh pr view "$1" --json labels --jq '.labels[].name' | grep -qx 'risk:R2' && { echo "$REVIEWER_ARGS_OPUS"; return; }
       for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do
@@ -30,7 +31,9 @@ loop epic dry='':
     stop() { say "stopped on #$n: $1"; post
       [ -n "$PR" ] && { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null
         gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; }; exit 1; }
-    task() { TASK=$(mktemp); OUT=$(mktemp); { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\nGate: `%s`. The loop pushes, opens the PR and posts the cost comment; you do not.\n' "$2" "$VERIFY_CMD"; } >"$TASK"; }
+    task() { TASK=$(mktemp); OUT=$(mktemp); local c='Loop contract (it overrides any drive, brief, CLI or review-post step above): commit with plain `git commit` in this checkout; never push.'
+      [ "$1" = reviewer ] && c='Loop contract (it overrides any drive, brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
+      { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\n%s\nGate: `%s`. The loop pushes, opens the PR and posts the cost comment; you do not.\n' "$2" "$c" "$VERIFY_CMD"; } >"$TASK"; }
     run() { local pid dog rc c # role args [token]: a fresh session in the worktree, stopped at CAP_SECS
       (cd "$WT" && exec env ${3:+GH_TOKEN=$3} $AGENT_CMD $2) <"$TASK" >"$OUT" 2>&1 & pid=$!
       (sleep "$CAP_SECS"; kill $pid) >/dev/null 2>&1 & dog=$!; wait $pid; rc=$?; pkill -P $dog 2>/dev/null; kill $dog 2>/dev/null
@@ -39,9 +42,10 @@ loop epic dry='':
     approved() { local tok # the verdict for this head, from the reviewer account when one is configured
       read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ] || return 1
       [ -z "$RUSER" ] || [ "$(verdict "$1" .author.login)" = "$RUSER" ]; }
-    checks() { local c; c=$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0) # no required check: the local gate
-      if [ "$c" = 0 ]; then (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; else gh pr checks "$PR" --required --watch >/dev/null 2>&1; fi; }
-    slices=$(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|.number'); declare -A DONE
+    checks() { local i n=${CHECK_POLLS:-60}; [ -z "${REQ//[$' \n']/}" ] && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # no required check configured: the local gate
+      for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
+      gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
+    slices=$(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|.number'); DONE=()
     while :; do n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && base=loop/$b || ok=0; done
         [ $ok = 1 ] && { n=$s; break; }; done
@@ -49,14 +53,14 @@ loop epic dry='':
       git fetch -q origin && git worktree add -q -B "$BR" "$WT" "${base:-origin/$DEF}" || exit 1
       iss=$(gh issue view "$n" --json number,title,body --jq '"Issue #\(.number): \(.title)\n\n\(.body)"'); fb=$iss; say "slice #$n: implementer on $BR"
       for round in 1 2; do bad=''; task implementer "$fb"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
-        [ "$(git -C "$WT" rev-list --count "origin/$DEF..HEAD")" -gt 0 ] || stop "the implementer made no commit"
+        [ "$(git -C "$WT" rev-list --count "${base:-origin/$DEF}..HEAD")" -gt 0 ] || stop "the implementer made no commit"
         git -C "$WT" push -q -u origin "$BR" || stop "push refused"; head=$(git -C "$WT" rev-parse HEAD)
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
         post; checks && say "round $round: required check passed on ${head:0:8}" || { say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1; }
         if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
           args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" "$REVIEWER_TOKEN" || say "reviewer failed or hit its cap (exit $?)"; post
-          approved "$head" && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready for the owner"; DONE[$n]=1; break; }
+          approved "$head" && checks && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready for the owner"; DONE[$n]=1; break; }
           fb="$iss"$'\n\n'"Fix the Blocker and Important findings:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done

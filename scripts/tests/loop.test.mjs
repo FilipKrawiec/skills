@@ -25,12 +25,13 @@ else if (c1 === 'label') {}
 else if (c1 === 'api' && pos[1] === 'user') out({ login });
 else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) out(s.subIssues.map(n => s.issues[n]));
 else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1].split('/')[4]] || []).map(n => s.issues[n]));
+else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) out({ contexts: s.requiredChecks });
 else if (c1 === 'issue') out(s.issues[pos[2]]);
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
 else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
-else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) out(s.requiredChecks.map(name => ({ name }))); else process.exit(s.checksFail ? 1 : 0); }
+else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) ? [] : s.requiredChecks.map(name => ({ name }))); } else process.exit(s.checksFail ? 1 : 0); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
 else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
 else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; save(); }
@@ -44,14 +45,16 @@ case "$prompt" in
   *"Review PR #"*)
     pr=$(echo "$prompt" | sed -n 's/.*Review PR #\\([0-9]*\\) at head.*/\\1/p' | head -1)
     head=$(echo "$prompt" | sed -n 's/.*at head \\([0-9a-f]*\\) .*/\\1/p' | head -1)
+    printf '%s' "$prompt" > "$AGENT_LOG.reviewer-prompt"
     echo "reviewer pr=$pr token=\${GH_TOKEN:-none} args=$*" >> "$AGENT_LOG"
     gh pr comment "$pr" --body "<!-- loop:verdict head=$head $FAKE_VERDICT -->
 findings" ;;
   *)
     issue=$(echo "$prompt" | sed -n 's/^Issue #\\([0-9]*\\):.*/\\1/p' | head -1)
+    printf '%s' "$prompt" > "$AGENT_LOG.implementer-prompt"
     echo "implementer issue=$issue args=$*" >> "$AGENT_LOG"
     [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
-    [ -n "$FAKE_NO_COMMIT" ] || { echo "$issue" > "slice-$issue-$(date +%s)-$$.txt"; git add .; git -c user.name=t -c user.email=t@example.com commit -qm "work on $issue"; } ;;
+    [ -n "$FAKE_NO_COMMIT" ] || [ "$issue" = "$FAKE_NO_COMMIT_ISSUE" ] || { echo "$issue" > "slice-$issue-$(date +%s)-$$.txt"; git add .; git -c user.name=t -c user.email=t@example.com commit -qm "work on $issue"; } ;;
 esac
 echo "cost: 0.25"
 `;
@@ -83,8 +86,9 @@ function scratch(t, state = {}) {
   delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
   const run = (args = ['100'], extra = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
   const gh = () => JSON.parse(readFileSync(file, 'utf8'));
+  const prompt = role => readFileSync(`${env.AGENT_LOG}.${role}-prompt`, 'utf8');
   const log = () => (existsSync(env.AGENT_LOG) ? readFileSync(env.AGENT_LOG, 'utf8').trim().split('\n') : []);
-  return { work, run, gh, log };
+  return { work, run, gh, log, prompt };
 }
 
 test('two dependent slices are delivered in order, each PR is ready, nothing merges, and the run log and cost are in the PR', t => {
@@ -146,6 +150,36 @@ test('a failing required check blocks the review: the fix round runs, the PR is 
   assert.notEqual(r.status, 0);
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer']);
   assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+});
+
+test('a required check that registers only after the push is waited for, and the local gate does not stand in for it', t => {
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1 });
+  const r = run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', VERIFY_CMD: 'false' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 2, 'no fix round was spent on a check that had not registered yet');
+});
+
+test('a required check that never registers leaves the PR unready and labelled', t => {
+  const { run, gh } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1000 });
+  assert.notEqual(run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
+  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+});
+
+test('the composed prompts state the loop contract over the drive steps they wrap', t => {
+  const { run, prompt } = scratch(t);
+  assert.equal(run().status, 0);
+  assert.match(prompt('implementer'), /plain `git commit`/);
+  assert.match(prompt('reviewer'), /<!-- loop:verdict head=[0-9a-f]+ approved\|changes -->/);
+  assert.match(prompt('reviewer'), /not through review-post/);
+});
+
+test('an implementer that commits nothing on a dependent slice stops the loop even though its blocker branch has commits', t => {
+  const { run, gh } = scratch(t);
+  const r = run(['100'], { FAKE_NO_COMMIT_ISSUE: '202' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stopped on #202: the implementer made no commit/);
+  assert.equal(gh().prs[0].ready, true);
 });
 
 test('a session that overruns the cap is stopped', t => {
