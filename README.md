@@ -124,9 +124,9 @@ echo "import '$LIB/plugins/common/workflow/loop/loop.just'" >> justfile
 export VERIFY_CMD='<verify command>'            # required: the loop stops with a message when unset
 export FIX_CMD='<fix command>'                  # optional: run before the gate
 export AGENT_CMD='claude -p'                    # default; any command that reads the prompt on stdin, for example 'codex exec'
-export IMPLEMENTER_ARGS='--model sonnet --effort medium --max-budget-usd 5 --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(just:*)'   # role arguments, passed to AGENT_CMD; a headless session cannot ask, so allow the tools it needs
-export REVIEWER_ARGS_SONNET='--model sonnet --effort medium --max-budget-usd 3 --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(gh:*),Bash(just:*)'
-export REVIEWER_ARGS_OPUS='--model opus --effort medium --max-budget-usd 6'   # paths listed in .agents/gated-paths
+export IMPLEMENTER_ARGS='--model sonnet --effort medium --max-budget-usd 5 --output-format json --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(just:*)'   # role arguments, passed to AGENT_CMD; a headless session cannot ask, so allow the tools it needs
+export REVIEWER_ARGS_SONNET='--model sonnet --effort medium --max-budget-usd 3 --output-format json --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(gh:*),Bash(just:*)'
+export REVIEWER_ARGS_OPUS='--model opus --effort medium --max-budget-usd 6 --output-format json'   # json: the loop reads each session's cost and tokens from its result; paths listed in .agents/gated-paths
 just loop <epic-number>
 ```
 

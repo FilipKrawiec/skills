@@ -7,7 +7,7 @@ Four numbers measure delivery from GitHub data alone: first-pass approval rate, 
 | Signal | Where it lives | Written by |
 | --- | --- | --- |
 | Review round | A review body or PR comment whose first line is `<!-- agent-review sha=SHA round=N verdict=ready\|fixes\|... -->` (`drive`, until November) or `<!-- loop:verdict head=SHA approved\|changes -->` (`just loop`) | the Reviewer |
-| Cost | A PR comment `cost: <usd or unreported>` plus `<!-- loop:cost ROLE -->` (`just loop`); older PRs carry `<!-- workflow:usage {"entries":[{"cost":N,...}]} -->` | the loop, per session |
+| Cost | A PR comment `cost: <usd or unreported>`, then for a JSON result a `tokens: input N, output N, cache-read N, cache-write N` line, plus `<!-- loop:cost ROLE -->` (`just loop`, from the session's `--output-format json` result); older PRs carry `<!-- workflow:usage {"entries":[{"cost":N,...}]} -->` | the loop, per session |
 | Fix PR | A merged PR whose title starts `fix` or `revert` (Conventional Commit type) | the author |
 
 A round is one reviewed head: several verdicts on one SHA count once, the latest wins. A PR is **approved on the first pass** when it has exactly one reviewed head and its verdict is `ready` or `approved`.
