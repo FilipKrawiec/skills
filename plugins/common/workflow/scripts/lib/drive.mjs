@@ -41,6 +41,10 @@ const efforts = ['low', 'medium', 'high'];
 export const freshFixRound = 3;
 // `round` is the number of blocking verdicts so far. A failing fix round (the second) raises the implementer's effort one
 // step before the model changes; the fresh round moves up one model at medium effort.
+// Where the issue worktree goes: under the session's own worktree, as the host guard refuses writes outside it; an issue worktree itself is never a parent.
+export function issueTreeRoot(top, main) {
+  return top && basename(dirname(top)) !== '.worktrees' ? top : main;
+}
 export function sessionFor(agent, risk, { round = 0, fresh = false } = {}) {
   if (agent === 'devops') return { model: 'sonnet', effort: 'medium' };
   // A mechanical base conflict needs no deeper model; a failed gate hands the merge to the implementer.
@@ -973,7 +977,7 @@ export function githubIo(lanes, gh = args => jsonCommand('gh', args)) {
       // The issue's risk label stays as the owner set it: it is the floor, never drive's estimate.
       const assignee = delivery().login;
       run('gh', ['issue', 'edit', String(issue.number), '--repo', repo, '--add-label', 'state:started', ...(assignee ? ['--add-assignee', assignee] : [])]);
-      const root = trees()[0].path; const branch = prBranch || slugBranch(issue); const path = join(root, '.worktrees', branch);
+      const root = issueTreeRoot(gitIn(process.cwd(), ['rev-parse', '--show-toplevel']) || '', trees()[0].path); const branch = prBranch || slugBranch(issue); const path = join(root, '.worktrees', branch);
       git('fetch', '--quiet', 'origin');
       // A worktree already on an `N-` branch (one `pair` built with the owner) is delivered as it is, never duplicated.
       if (!prBranch && trees().some(tree => tree.branch?.startsWith(`${issue.number}-`))) return;
