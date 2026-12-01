@@ -1,6 +1,6 @@
 name: Release
 
-# Every verified push to main is released: the workflow CLI bumps the version from conventional
+# Every verified push to main is released: `just release` bumps the version from conventional
 # commits since the last tag, syncs the manifests, commits them on main and tags that commit, so
 # main's manifests always equal the newest tag. main and the tag are pushed atomically and
 # fast-forward only (never forced): if main moved meanwhile nothing is published and the next
@@ -35,11 +35,14 @@ jobs:
           ref: main
           fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN }}
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          just-version: '1.59.0'
       - name: Bump, commit and tag
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          node plugins/common/workflow/scripts/workflow.mjs release
+          just release
       - name: Push and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

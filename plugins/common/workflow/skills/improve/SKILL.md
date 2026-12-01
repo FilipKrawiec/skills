@@ -16,4 +16,4 @@ Turn each lesson into one change, the cheapest preventing it:
 2. A **gotcha** line in the project's rules, when only people can.
 3. A **rule** in the owning skill, sharpening a line, never adding beside it.
 
-A lesson about a skill becomes an `issue create` follow-up in the skills' origin repository (`spec` type rule). Deliver the change like any other, then comment `## Lessons` on the epic, with the lessons or `no lessons`.
+A lesson about a skill becomes a follow-up issue in the skills' origin repository (`spec` type rule). Build the change like any other, then comment `## Lessons` on the epic, with the lessons or `no lessons`.

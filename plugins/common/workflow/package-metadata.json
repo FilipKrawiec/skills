@@ -1,20 +1,13 @@
 {
-  "name": "filipkrawiec-workflow",
+  "name": "workflow",
   "version": "11.132.6",
   "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
-  "author": {
-    "name": "Filip Krawiec",
-    "email": "contact@filipkrawiec.com",
-    "url": "https://github.com/FilipKrawiec"
-  },
-  "repository": "https://github.com/FilipKrawiec/skills",
-  "homepage": "https://github.com/FilipKrawiec/skills",
   "license": "UNLICENSED",
   "keywords": [
     "skills",
     "workflow",
     "tdd",
-    "deliver",
+    "build",
     "review",
     "issues"
   ]

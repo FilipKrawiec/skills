@@ -1,26 +1,22 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
-  "name": "filipkrawiec",
-  "description": "Personal marketplace for Filip Krawiec's portable software engineering skills.",
+  "name": "skills",
+  "description": "Portable software engineering skills.",
   "owner": {
-    "name": "Filip Krawiec",
-    "email": "contact@filipkrawiec.com",
-    "url": "https://github.com/FilipKrawiec"
+    "name": "skills"
   },
   "plugins": [
     {
-      "name": "filipkrawiec-core",
+      "name": "core",
       "description": "Core agentic software engineering skills for domain modeling and architecture.",
       "category": "development",
-      "source": "./plugins/common/core",
-      "homepage": "https://github.com/FilipKrawiec/skills"
+      "source": "./plugins/common/core"
     },
     {
-      "name": "filipkrawiec-workflow",
+      "name": "workflow",
       "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
       "category": "development",
-      "source": "./plugins/common/workflow",
-      "homepage": "https://github.com/FilipKrawiec/skills"
+      "source": "./plugins/common/workflow"
     }
   ]
 }

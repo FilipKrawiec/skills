@@ -8,7 +8,7 @@ allowed-tools: Read Bash(gh:*,git:*)
 
 Search open and recently closed issues before creating one; comment on a match instead of filing a duplicate. Own issue semantics under a trusted direct owner request or matching approved milestone; the owner decides epic outcomes only, and routine refinement needs no per-story approval.
 
-The `lane:owner` label (the lane label) marks an issue the owner must take part in, for a reserved decision, a credential or a device; `drive` skips it and delivers every other issue.
+The `lane:owner` label (the lane label) marks an issue the owner must take part in, for a reserved decision, a credential or a device; the loop skips it and takes every other issue.
 
 ## Issue template
 
@@ -21,6 +21,6 @@ Titles use `feat`, `fix`, `docs/test/ci/refactor/perf` or `epic`, then area and 
 
 Reserve for the owner a changed strategy, a new paid service or a budget increase, and a weakened authority, credential, release or quality gate; continue independent work during the wait. Record product choices as [decision records](references/decision-records.md). Label transitions and board status: [transitions.md](references/transitions.md), [board-status.md](references/board-status.md).
 
-`issue create` is the only path to a new issue, never raw `gh`; `--distinct-from N --reason "..."` marks a separate one.
+Create an issue with `gh issue create` only after that search finds no match.
 
 **Exit gate:** a grounded issue with outcome, criteria each naming its check, and non-goals; reserved decisions recorded.

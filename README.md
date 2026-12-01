@@ -15,9 +15,9 @@ You approve milestone direction and production candidates. The team owns refinem
 | Package | Skills |
 | --- | --- |
 | Core | `architecture` |
-| Workflow | `spec`, `plan`, `build`, `tdd`, `review`, `deliver`, `ship`, `improve` |
+| Workflow | `spec`, `build`, `tdd`, `ship`, `improve` |
 
-The Craftsman, Reviewer and Delivery steward are responsibilities assigned by the host. They use these skills. The workflow package's `drive` command and its background runner deliver issues and epics, and the host still assigns the roles: the library adds no role registry of its own.
+The implementer and the reviewer are two fresh agent sessions the `just` loop starts for each slice; the host assigns the models, and the library adds no role registry of its own.
 
 ## Setup
 
@@ -29,19 +29,19 @@ In Claude Code, add this repository as a marketplace and install both packages:
 
 ```text
 /plugin marketplace add FilipKrawiec/skills
-/plugin install filipkrawiec-core@filipkrawiec
-/plugin install filipkrawiec-workflow@filipkrawiec
+/plugin install core@skills
+/plugin install workflow@skills
 ```
 
 An agent session cannot type slash commands; the same two installs run from a shell:
 
 ```bash
 claude plugin marketplace add FilipKrawiec/skills
-claude plugin install filipkrawiec-core@filipkrawiec
-claude plugin install filipkrawiec-workflow@filipkrawiec
+claude plugin install core@skills
+claude plugin install workflow@skills
 ```
 
-These IDs are renamed in #878; until then they are the working commands. Then check out this repository once, anywhere, for the loop files; the later steps call that checkout `$LIB`:
+Then check out this repository once, anywhere, for the loop files; the later steps call that checkout `$LIB`:
 
 ```bash
 git clone https://github.com/FilipKrawiec/skills "$HOME/.skills" && export LIB="$HOME/.skills"
@@ -166,12 +166,10 @@ Generated manifests target the Claude Code plugin format; validate loading and e
 ## Work and verification
 
 ```bash
-just unit             # focused script unit/integration fixtures
-just verify           # unit tests, then one plugin validation
-just sync-manifests   # regenerate the Claude manifests from metadata
+just verify           # validate the manifests, the catalog and the one plugin version
 ```
 
-Start a drive session with `claude --model sonnet --effort low "/deliver drive <issue|epic>"`; it stays on Sonnet at low effort. Use focused checks while editing and run the final gate once. `node plugins/common/workflow/scripts/workflow.mjs project status` reads the nearest `AGENTS.md`; the workflow CLI also validates manifests and creates releases without a build step. Model choice, scheduling, credentials, claims and native quality/deployment tools belong to the host or consuming project.
+Use focused checks while editing and run the final gate once. `just verify` validates the manifests and their one version, and `just release` cuts a release, with no build step. Model choice, scheduling, credentials, claims and native quality/deployment tools belong to the host or consuming project.
 
 Lanes record implementation authorization, milestones group deliverable outcomes, and types classify work. Temporary waiting reasons do not erase authorization. Parallel implementation requires enforced claims, one run per issue; shared files never block, the later PR resolves conflicts.
 

@@ -1,5 +1,5 @@
 {
-  "name": "filipkrawiec-core",
+  "name": "core",
   "description": "Core agentic software engineering skills for domain modeling and architecture.",
   "version": "11.132.6",
   "skills": "./skills/"
