@@ -12,7 +12,7 @@ const json = path => JSON.parse(readFileSync(join(root, path), 'utf8'));
 test('common packages contain the declared manifest formats', () => {
   for (const name of packages) {
     const path = join(commonRoot, name);
-    for (const required of ['skills', 'plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
+    for (const required of ['skills', '.claude-plugin/plugin.json']) {
       assert.equal(existsSync(join(path, required)), true, `${name}/${required}`);
     }
   }
@@ -21,7 +21,7 @@ test('common packages contain the declared manifest formats', () => {
 test('all plugin definitions share the repository release version', () => {
   const expected = json('plugins/common/core/package-metadata.json').version;
   const versions = new Set(packages.flatMap(name => [
-    'package-metadata.json', 'plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json',
+    'package-metadata.json', '.claude-plugin/plugin.json',
   ].map(file => json(`plugins/common/${name}/${file}`).version)));
   assert.deepEqual([...versions], [expected]);
 });
@@ -55,23 +55,23 @@ test('the AFK watcher, its queues and its labels are gone', () => {
   }
 });
 
-test('agent marketplaces list only their common packages', () => {
+test('the Claude marketplace lists only the common packages, and no Codex or Antigravity path remains', () => {
   const claude = json('.claude-plugin/marketplace.json');
-  const codex = json('.agents/plugins/marketplace.json');
   assert.deepEqual(new Set(claude.plugins.map(plugin => plugin.source)), new Set(packages.map(name => `./plugins/common/${name}`)));
-  assert.deepEqual(new Set(codex.plugins.map(plugin => plugin.source.path)), new Set(packages.map(name => `./plugins/common/${name}`)));
+  for (const path of ['.agents/plugins.json', '.agents/plugins/marketplace.json', 'plugins/common/workflow/scripts/agy-session.mjs']) assert.equal(existsSync(join(root, path)), false, path);
+  for (const name of packages) for (const path of ['plugin.json', '.codex-plugin']) assert.equal(existsSync(join(commonRoot, name, path)), false, `${name}/${path}`);
 });
 
-test('Antigravity workspace configuration includes common packages', () => {
-  const config = json('.agents/plugins.json');
-  assert.ok(config.entries.some(entry => entry.path === 'plugins/common'));
+test('the seven skills, the authoring plugin, both benches and their data are removed', () => {
+  for (const name of ['explore', 'pair', 'milestone', 'health', 'release', 'refine']) assert.equal(existsSync(join(commonRoot, 'workflow/skills', name)), false, name);
+  for (const path of ['plugins/common/authoring', 'plugins/common/workflow/scripts/lib/bench.mjs', 'docs/review-benchmark.json', 'docs/implementer-benchmark.json', 'docs/implementer-benchmark']) assert.equal(existsSync(join(root, path)), false, path);
 });
 
 test('all docs and ADRs are indexed', () => {
   const index = readFileSync(join(root, 'docs/index.md'), 'utf8');
   const adrIndex = readFileSync(join(root, 'docs/adr/README.md'), 'utf8');
   const recordIndex = readFileSync(join(root, 'docs/records/README.md'), 'utf8');
-  assert.ok(index.includes('CONCEPTS.md'));
+  assert.equal(existsSync(join(root, 'docs/CONCEPTS.md')), false);
   for (const file of readdirSync(join(root, 'docs/adr')).filter(name => name.endsWith('.md') && name !== 'README.md')) {
     assert.ok(index.includes(file) || adrIndex.includes(file), `ADR not indexed: ${file}`);
   }
@@ -165,11 +165,7 @@ test('workflow role definitions leave model selection to the host', () => {
   }
 });
 
-test('refine, spec and plan leave unstarted-issue consolidation to the team and the owner to epic outcomes', () => {
-  const refine = skillText('refine');
-  assert.doesNotMatch(refine, /Never close duplicates without owner authority/);
-  assert.match(refine, /Never close a started or `lane:owner` issue as a duplicate without owner authority/);
-  assert.match(refine, /Never ask the owner to consolidate, close, split, order or slice unstarted issues/);
+test('spec and plan leave unstarted-issue consolidation to the team and the owner to epic outcomes', () => {
   assert.match(skillText('spec'), /owner decides epic outcomes only/);
   assert.match(readFileSync(join(commonRoot, 'workflow/skills/spec/references/split.md'), 'utf8'), /workflow:consolidated-into N.*Only a started or `lane:owner` duplicate needs owner authority/s);
   assert.match(skillText('plan'), /Slices follow the epic's approved outcome/);
@@ -185,25 +181,4 @@ test('every agent drive can dispatch has a definition in the workflow agents', (
   assert.ok(names.size >= 5, [...names].join());
   const defined = new Set(readdirSync(join(commonRoot, 'workflow/agents')).map(file => file.replace(/\.md$/, '')));
   assert.deepEqual([...names].filter(name => !defined.has(name)).sort(), []);
-});
-
-test('docs give the measured Codex status and keep AGY advisory only', () => {
-  const record = readFileSync(join(root, 'docs/records/2026-11-14-library-host-portability.md'), 'utf8');
-  const concepts = readFileSync(join(root, 'docs/CONCEPTS.md'), 'utf8');
-  const readme = readFileSync(join(root, 'README.md'), 'utf8');
-  assert.match(concepts, /Codex implementer passed the independent gate in 3 of 4 runs and was judged at or above Opus/);
-  assert.match(concepts, /Codex Reviewer caught 1 of 3 known defects against Opus's 2 of 3, so it is not recommended as the sole Reviewer/);
-  assert.match(concepts, /Codex-hosted drive orchestration is unmeasured/);
-  assert.match(concepts, /AGY stays advisory only/);
-  assert.match(readme, /Codex implementer measured and usable behind the unchanged gate and Reviewer, Codex Reviewer below the Opus baseline and not recommended as sole Reviewer, Codex-hosted orchestration unmeasured, AGY advisory only/);
-  assert.match(readme, /host-portability\.md#codex-dry-run-2026-11-16/);
-  assert.match(record, /Claude delivery dispatch is measured\. Codex: implementer measured, Reviewer below the Opus baseline, Codex-hosted orchestration unmeasured \(see Codex dry run below\)\. Antigravity dispatch explicitly stops\./);
-  assert.match(record, /^## Codex dry run, 2026-11-16$/m);
-  for (const fact of ['codex-cli 0.167.1', 'gpt-6.1-terra', '| #549 | gate fail |', '#539 missed', '#555 caught', '$1.13']) assert.ok(record.includes(fact), fact);
-  assert.doesNotMatch(concepts, /"reviewer": \{"host": "codex"/);
-  assert.match(concepts, /"implementer": \{"host": "codex", "model": "gpt-6\.1-terra"\}/);
-  assert.match(concepts, /usable behind the unchanged gate and Reviewer/);
-  assert.match(readme, /usable behind the unchanged gate and Reviewer/);
-  assert.doesNotMatch(record, /Delivery dispatch supports configured Codex and Claude|Measured status/);
-  for (const doc of [concepts, readme, record]) assert.doesNotMatch(doc, /unmeasured and unsupported until measured/);
 });

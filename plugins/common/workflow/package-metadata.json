@@ -1,7 +1,7 @@
 {
   "name": "filipkrawiec-workflow",
   "version": "11.131.0",
-  "description": "Milestone-led delivery, independent review, owner-approved releases and engineering health.",
+  "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
   "author": {
     "name": "Filip Krawiec",
     "email": "contact@filipkrawiec.com",

@@ -1870,23 +1870,6 @@ test('AGY rejects permission metacharacters in brief paths', async t => {
   }
 });
 
-test('AGY native probe runs independently of other hosts', async t => {
-  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { spawnSync } = await import('node:child_process');
-  const dir = mkdtempSync(join(tmpdir(), 'agy-probe-test-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const executable = join(dir, 'agy');
-  writeFileSync(executable, `#!${process.execPath}\nconst fs = require('fs'); const a = process.argv; const rule = JSON.parse(a[a.indexOf('--settings') + 1]).permissions.allow[0]; const brief = fs.readFileSync(rule.slice(10, -1), 'utf8'); const marker = brief.match(/and ([a-f0-9]+)\\./)[1]; process.stdout.write('status: done\\nnote: design ' + marker + '\\n');\n`);
-  chmodSync(executable, 0o755);
-  const probe = new URL('../probe-responsibilities.mjs', import.meta.url);
-  const result = spawnSync(process.execPath, [probe.pathname, '--agy', 'model'], { encoding: 'utf8', env: { ...process.env, PATH: dir } });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^agy: brief and hand-back passed/);
-});
-
-
 test('ranked custom responsibilities skip only an executable that failed to start', async () => {
   const { runResponsibility } = await import('../../plugins/common/workflow/scripts/lib/responsibility.mjs');
   const delivery = { orchestrator: 'claude', roles: { design: [{ host: 'claude', model: 'sonnet' }, { host: 'codex', model: 'terra' }] } };
@@ -2297,8 +2280,8 @@ test('the documented drive session launches on Sonnet at low effort', () => {
   const command = driveSessionCommand('<issue|epic>');
   assert.equal(command, 'claude --model sonnet --effort low "/deliver drive <issue|epic>"');
   const read = doc => readFileSync(new URL(`../../${doc}`, import.meta.url), 'utf8');
-  assert.ok(read('docs/CONCEPTS.md').includes(command));
-  assert.ok(read('plugins/common/workflow/skills/deliver/references/setup.md').includes('Start it on Sonnet at low effort'));
+  assert.ok(read('README.md').includes(command));
+  assert.ok(read('plugins/common/workflow/skills/deliver/references/setup.md').includes('Start it on Sonnet at low effort (launch command in `README.md`)'));
 });
 
 // #622: no needless or unseen owner steps.
@@ -3158,7 +3141,7 @@ const epic9 = () => issue({ number: 9, labels: [label('type:epic')] });
 test('spec states the type rule once and the filing skills point at it without naming type:bug for a slice or an unmet criterion', () => {
   const read = path => readFileSync(new URL(`../../plugins/common/workflow/skills/${path}`, import.meta.url), 'utf8');
   assert.match(read('spec/SKILL.md'), /only a reported failing behaviour[^\n]*is a `type:bug`[^\n]*planned epic slice[^\n]*split of an issue[^\n]*refactor[^\n]*audit or review follow-up[^\n]*outcome review[^\n]*`type:story`/);
-  for (const path of ['plan/SKILL.md', 'explore/SKILL.md', 'review/references/approval.md', 'review/references/epic-outcome.md', 'improve/SKILL.md']) {
+  for (const path of ['plan/SKILL.md', 'review/references/approval.md', 'review/references/epic-outcome.md', 'improve/SKILL.md']) {
     assert.match(read(path), /`spec`('s)? (type )?rule/, `${path} points at the spec type rule`);
   }
   assert.doesNotMatch(read('review/references/epic-outcome.md'), /`type:bug`/, 'an unmet criterion is never filed as a bug');

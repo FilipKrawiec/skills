@@ -56,4 +56,4 @@ Shared hardware verification takes one lock per device: [hardware-verification.m
 
 ## Start the drive session
 
-Start it on Sonnet at low effort (launch command in `docs/CONCEPTS.md`); never raise either.
+Start it on Sonnet at low effort (launch command in `README.md`); never raise either.

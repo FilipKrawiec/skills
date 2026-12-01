@@ -1,6 +1,6 @@
 {
   "name": "filipkrawiec-workflow",
-  "description": "Milestone-led delivery, independent review, owner-approved releases and engineering health.",
+  "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
   "version": "11.131.0",
   "skills": "./skills/"
 }

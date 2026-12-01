@@ -54,14 +54,13 @@ test('one review skill, one mode: one reviewer, no subagents, no round asks the 
   const skill = name => read(`skills/${name}/SKILL.md`);
   const deliver = skill('deliver');
   assert.match(deliver, /Never review or approve in this session/);
-  // What `ship` covered: production publication goes through release, the base is checked at the merge commit, and
-  // delivery evidence belongs to release and milestone.
-  assert.match(deliver, /goes through `release` first: with `github\.publishOnMerge` set/);
+  // Production publication waits for the owner's approval of the head, the base is checked at the merge commit, and
+  // delivery evidence belongs to `ship`.
+  assert.match(deliver, /waits for the owner's approval of the head: with `github\.publishOnMerge` set/);
   assert.match(deliver, /`pr auto-merge` also keeps every `review:owner` hold/);
   assert.match(deliver, /wait <pr> --until base/);
-  assert.match(deliver, /`## Shipped #M` evidence belong to `release` and `milestone`/);
-  assert.match(skill('release'), /comment `## Shipped #M` on each issue/);
-  assert.match(skill('milestone'), /wait <PR> --until base/);
+  assert.match(deliver, /`## Shipped #M` evidence belong to `ship`/);
+  assert.match(skill('ship'), /Comment `## Shipped #N` on each closed issue/);
   const review = ['SKILL.md', 'references/pr-steps.md', 'references/pr-post.md'].map(file => read(`skills/review/${file}`)).join('\n');
   const approval = read('skills/review/references/approval.md');
   assert.match(approval, /verdict=owner/);

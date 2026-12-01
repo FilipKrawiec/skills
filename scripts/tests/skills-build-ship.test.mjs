@@ -48,5 +48,5 @@ test('word budgets: the three phase skills 700 or fewer, the six skills with pro
 
 test('the skills drive still loads stay in place', () => {
   const dirs = readdirSync(new URL('../../plugins/common/workflow/skills', import.meta.url));
-  for (const name of ['deliver', 'plan', 'review', 'release', 'health']) assert.ok(dirs.includes(name), name);
+  for (const name of ['deliver', 'plan', 'review']) assert.ok(dirs.includes(name), name);
 });
