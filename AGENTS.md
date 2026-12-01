@@ -21,6 +21,7 @@ build_tools:
 
 ## Verification
 
+- Verify: `just verify`. Fix: none; this repository has no formatter or autofixable lint, so build has no fix step before Verify.
 - Before editing, name the targeted test or validator; run it while you work. Run a full suite before starting only to reproduce a bug or set a baseline.
 - Run the verify gate (`just verify`) once when the change is done. Never re-run it on unchanged code; a second pass proves nothing.
 - Read-only analysis, plan-only work and doc edits without runnable scripts need no verification.
