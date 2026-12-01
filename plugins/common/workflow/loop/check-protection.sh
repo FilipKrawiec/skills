@@ -21,5 +21,6 @@ out=$(jq -rn --argjson c "$classic" --argjson r "$rules" --arg co "$owners" --ar
     line(any_of(.require_last_push_approval // false; .require_last_push_approval // false); "approval of the latest push required"),
     line((([$c.required_status_checks // {} | ((.contexts // []) + [(.checks // [])[]?.context])[]]
         + [$r[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context]) | index($v)) != null;
-      "required check " + $v)')
+      "required check " + $v)') || exit 2
+[ "$(wc -l <<<"$out")" -eq 4 ] || exit 2 # fail closed: all four settings must have been judged
 echo "$out"; ! grep -q '^MISSING' <<<"$out"

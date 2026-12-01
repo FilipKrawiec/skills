@@ -18,9 +18,10 @@ else if (path.endsWith('/CODEOWNERS') && f.codeowners && path.includes('.github'
 else process.exit(1);
 `;
 
-function run(t, fixture, env = {}, args = ['o/r']) {
+function run(t, fixture, env = {}, args = ['o/r'], brokenJq = false) {
   const dir = mkdtempSync(join(tmpdir(), 'protect-'));
   writeFileSync(join(dir, 'gh'), FAKE_GH); chmodSync(join(dir, 'gh'), 0o755);
+  if (brokenJq) { writeFileSync(join(dir, 'jq'), '#!/bin/sh\nexit 127\n'); chmodSync(join(dir, 'jq'), 0o755); }
   writeFileSync(join(dir, 'fixture.json'), JSON.stringify(fixture));
   return spawnSync('bash', [script, ...args], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GH_FIXTURE: join(dir, 'fixture.json'), ...env } });
 }
@@ -72,6 +73,14 @@ test('REVIEWER_LOGIN must be a code owner and code-owner review required', t => 
   const noOwnerReview = { ...classicFull, required_pull_request_reviews: { ...classicFull.required_pull_request_reviews, require_code_owner_reviews: false } };
   assert.equal(run(t, { classic: noOwnerReview, codeowners: '* @rev-bot\n' }, { REVIEWER_LOGIN: 'rev-bot' }).status, 1);
   assert.equal(run(t, { classic: noOwnerReview }).status, 0, 'unset REVIEWER_LOGIN: any approving review passes');
+});
+
+test('a failing jq fails closed instead of passing', t => {
+  const bad = run(t, { classic: null }, { REVIEWER_LOGIN: 'rev(' });
+  assert.equal(bad.status, 2, 'an invalid REVIEWER_LOGIN regex must not pass');
+  assert.doesNotMatch(bad.stdout, /^ok/m);
+  const r = run(t, { classic: classicFull }, {}, ['o/r'], true);
+  assert.equal(r.status, 2);
 });
 
 test('the script stays within 35 lines', () => {
