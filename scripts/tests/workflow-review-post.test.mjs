@@ -177,6 +177,25 @@ test('only an APPROVE with verdict=owner adds review:owner after the post', t =>
   }
 });
 
+test('a ready APPROVE lifts review:owner only when the Reviewer placed it last and no owner decision stands', t => {
+  const lift = 'pr edit 5 --repo github.com/acme/app --remove-label review:owner';
+  const release = 'pr edit 5 --repo github.com/acme/app --remove-label state:reviewing';
+  for (const [events, lifted] of [['labeled reviewer\n', true], ['labeled owner\n', false], ['labeled reviewer\nunlabeled owner\nlabeled owner\n', false], ['labeled reviewer\nunlabeled reviewer\n', false], ['', false]]) {
+    const { post, log } = setup(t, { ISSUE_EVENTS: events });
+    const result = post('--event', 'APPROVE');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(log(), lifted ? ['post', lift, release] : ['post', release], JSON.stringify(events));
+  }
+  for (const [comments, lifted] of [['owner <!-- workflow:owner-decision sha=' + 'a'.repeat(40) + ' -->\n', false], ['reviewer <!-- workflow:owner-decision sha=' + 'a'.repeat(40) + ' -->\nowner thanks\n', true]]) {
+    const { post, log } = setup(t, { ISSUE_EVENTS: 'labeled reviewer\n', ISSUE_COMMENTS: comments });
+    assert.equal(post('--event', 'APPROVE').status, 0);
+    assert.deepEqual(log(), lifted ? ['post', lift, release] : ['post', release], comments);
+  }
+  const comment = setup(t, { ISSUE_EVENTS: 'labeled reviewer\n' });
+  assert.equal(comment.post('--event', 'COMMENT').status, 0);
+  assert.deepEqual(comment.log(), ['post', release], 'a COMMENT never lifts the hold');
+});
+
 test('review-post refuses verdict=owner on anything but an APPROVE, without posting', t => {
   const { f, post, log } = setup(t);
   writeFileSync(join(f.repo, 'body.md'), `<!-- agent-review sha=${sha} round=3 verdict=owner -->\nOwner decision`);
