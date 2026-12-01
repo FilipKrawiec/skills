@@ -126,7 +126,7 @@ export FIX_CMD='<fix command>'                  # optional: run before the gate
 export AGENT_CMD='claude -p'                    # default; any command that reads the prompt on stdin, for example 'codex exec'
 export IMPLEMENTER_ARGS='--model sonnet --effort medium --max-budget-usd 5 --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(just:*)'   # role arguments, passed to AGENT_CMD; a headless session cannot ask, so allow the tools it needs
 export REVIEWER_ARGS_SONNET='--model sonnet --effort medium --max-budget-usd 3 --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(gh:*),Bash(just:*)'
-export REVIEWER_ARGS_OPUS='--model opus --effort medium --max-budget-usd 6'   # risk:R2 and paths listed in .agents/gated-paths
+export REVIEWER_ARGS_OPUS='--model opus --effort medium --max-budget-usd 6'   # paths listed in .agents/gated-paths
 just loop <epic-number>
 ```
 

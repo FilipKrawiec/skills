@@ -24,6 +24,7 @@ verify:
     versions=$(jq -r .version plugins/common/*/package-metadata.json plugins/common/*/.claude-plugin/plugin.json | sort -u)
     [ "$(echo "$versions" | wc -l | tr -d ' ')" = 1 ] || fail "plugin versions differ: $(echo $versions)"
     [[ $versions =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version $versions is not semantic"
+    node --test scripts/tests/*.test.mjs >/dev/null || fail "scripts/tests failed (run: node --test scripts/tests/*.test.mjs)"
     echo "verify: ok ($versions)"
 
 # Release from main: bump the version from conventional commits since the last tag, commit it and tag it

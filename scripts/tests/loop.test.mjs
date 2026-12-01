@@ -1,0 +1,334 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const loopDir = resolve(new URL('../../plugins/common/workflow/loop/', import.meta.url).pathname);
+const recipe = join(loopDir, 'loop.just');
+const hook = join(loopDir, 'pre-push');
+
+// An in-memory GitHub: the fake `gh` keeps repository state in $GH_STATE and answers the calls the loop makes.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require('fs'); const { spawnSync } = require('child_process');
+const file = process.env.GH_STATE; const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+const a = process.argv.slice(2); const flag = n => { const i = a.indexOf(n); return i < 0 ? undefined : a[i + 1]; };
+const pos = a.filter((x, i) => !x.startsWith('-') && !(i > 0 && a[i - 1].startsWith('--') && !['--draft','--paginate','--name-only','--watch','--required'].includes(a[i - 1])));
+const save = () => fs.writeFileSync(file, JSON.stringify(s));
+const out = json => { const jq = flag('--jq'); if (!jq) return console.log(JSON.stringify(json)); const r = spawnSync('jq', ['-r', jq], { input: JSON.stringify(json), encoding: 'utf8' }); process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.status); };
+const login = process.env.GH_LOGIN || 'solo';
+const pr = n => s.prs.find(p => p.number === Number(n));
+const [c1, c2] = pos;
+if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE' });
+else if (c1 === 'label') {}
+else if (c1 === 'api' && pos[1] === 'user') out({ login });
+else if (c1 === 'api' && pos[1] === 'graphql') { // like gh: {owner}/{repo} are replaced in the endpoint and -F values, never inside a -f query string
+  if (a.some(x => x.startsWith('query=') && /\\{(owner|repo)\\}/.test(x))) { console.log('{"data":{"repository":null},"errors":[{"type":"NOT_FOUND"}]}'); process.exit(1); }
+  out({ data: { repository: { issue: { userContentEdits: { nodes: (s.edits || {})[a.find(x => /^n=\\d+$/.test(x)).slice(2)] || [] } } } } }); }
+else if (c1 === 'api' && pos[1].endsWith('/timeline')) out((s.timeline || {})[pos[1].split('/')[4]] || []);
+else if (c1 === 'api' && pos[1].endsWith('/protection')) { if (s.plan403) console.error('Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)'); process.exit(1); }
+else if (c1 === 'api' && pos[1].includes('/contents/')) process.exit(1);
+else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) out(s.subIssues.map(n => s.issues[n]));
+else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1].split('/')[4]] || []).map(n => s.issues[n]));
+else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
+else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
+else if (c1 === 'issue') out(s.issues[pos[2]]);
+else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
+else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
+else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
+else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
+else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) || (a.includes('--required') && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass') }))); } else process.exit(s.checksFail ? 1 : 0); }
+else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
+else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
+else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
+else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; save(); }
+else { s.unexpected = (s.unexpected || []).concat([a.join(' ')]); save(); process.exit(1); }
+`;
+
+// A scripted agent: as the reviewer it posts $FAKE_VERDICT for the head it was asked about; as the implementer it commits one file.
+const FAKE_AGENT = `#!/bin/sh
+prompt=$(cat)
+case "$prompt" in
+  *"Review PR #"*)
+    pr=$(echo "$prompt" | sed -n 's/.*Review PR #\\([0-9]*\\) at head.*/\\1/p' | head -1)
+    head=$(echo "$prompt" | sed -n 's/.*at head \\([0-9a-f]*\\) .*/\\1/p' | head -1)
+    printf '%s' "$prompt" > "$AGENT_LOG.reviewer-prompt"
+    echo "reviewer pr=$pr token=\${GH_TOKEN:-none} args=$*" >> "$AGENT_LOG"
+    gh pr comment "$pr" --body "<!-- loop:verdict head=$head $FAKE_VERDICT -->
+findings" ;;
+  *)
+    issue=$(echo "$prompt" | sed -n 's/^Issue #\\([0-9]*\\):.*/\\1/p' | head -1)
+    printf '%s' "$prompt" > "$AGENT_LOG.implementer-prompt"
+    echo "implementer issue=$issue args=$*" >> "$AGENT_LOG"
+    [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
+    [ -n "$FAKE_ONCE" ] && [ -e "$AGENT_LOG.once" ] && { echo "cost: 0.25"; exit 0; }
+    touch "$AGENT_LOG.once"
+    [ -n "$FAKE_NO_COMMIT" ] || [ "$issue" = "$FAKE_NO_COMMIT_ISSUE" ] || { echo "$issue" > "slice-$issue-$(date +%s)-$$.txt"; git add .; git -c user.name=t -c user.email=t@example.com commit -qm "work on $issue"; } ;;
+esac
+echo "cost: 0.25"
+`;
+
+function git(cwd, ...args) {
+  const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout;
+}
+
+function scratch(t, state = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'loop-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const origin = join(root, 'origin.git'); const work = join(root, 'work'); const bin = join(root, 'bin');
+  assert.equal(spawnSync('git', ['init', '-q', '--bare', '-b', 'main', origin]).status, 0);
+  assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', work]).status, 0);
+  git(work, 'remote', 'add', 'origin', origin);
+  writeFileSync(join(work, 'README.md'), 'scratch\n');
+  git(work, 'add', '.'); git(work, 'commit', '-qm', 'base'); git(work, 'push', '-q', 'origin', 'main');
+  git(work, 'remote', 'set-head', 'origin', 'main');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), FAKE_GH, { mode: 0o755 });
+  writeFileSync(join(bin, 'fake-agent'), FAKE_AGENT, { mode: 0o755 });
+  const file = join(root, 'gh-state.json');
+  const issue = (number, title) => ({ number, title, body: `Do ${title}`, state: 'open' });
+  const initial = { issues: { 100: issue(100, 'epic'), 201: issue(201, 'first'), 202: issue(202, 'second') }, subIssues: [201, 202], blockedBy: { 202: [201] }, prs: [], requiredChecks: [], checksFail: false, ...state };
+  writeFileSync(file, JSON.stringify(initial));
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none' };
+  delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
+  const run = (args = ['100'], extra = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
+  const gh = () => JSON.parse(readFileSync(file, 'utf8'));
+  const prompt = role => readFileSync(`${env.AGENT_LOG}.${role}-prompt`, 'utf8');
+  const log = () => (existsSync(env.AGENT_LOG) ? readFileSync(env.AGENT_LOG, 'utf8').trim().split('\n') : []);
+  return { work, run, gh, log, prompt };
+}
+
+test('two dependent slices are delivered in order, each PR is ready, nothing merges, and the run log and cost are in the PR', t => {
+  const { run, gh, log } = scratch(t);
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(log().map(l => l.split(' ').slice(0, 2).join(' ')), ['implementer issue=201', 'reviewer pr=301', 'implementer issue=202', 'reviewer pr=302']);
+  const { prs, unexpected } = gh();
+  assert.deepEqual(prs.map(p => p.ready), [true, true]);
+  assert.equal(unexpected, undefined, 'the loop calls nothing beyond the gh calls the fake models');
+  assert.equal(gh().merges, undefined, 'with server-side protection (or none readable) the loop never merges');
+  for (const p of prs) {
+    assert.equal(p.comments.filter(c => c.body.startsWith('cost: 0.25')).length, 2, 'one cost comment per session');
+    assert.match(p.comments.find(c => c.body.startsWith('loop run log')).body, /ready for the owner/);
+  }
+});
+
+test('the recipe body names no claude-only flag: they live in the per-role argument variables', () => {
+  const body = readFileSync(recipe, 'utf8').split('\n').filter(l => !/^export |^#/.test(l)).join('\n');
+  assert.doesNotMatch(body, /claude|--model|--effort|--max-budget|--permission/);
+});
+
+test('`codex exec` as AGENT_CMD reaches the implementer step', t => {
+  const { run, log, work } = scratch(t);
+  writeFileSync(join(work, '..', 'bin', 'codex'), '#!/bin/sh\necho "codex-called $*" >> "$AGENT_LOG"\ncat >/dev/null\n', { mode: 0o755 });
+  chmodSync(join(work, '..', 'bin', 'codex'), 0o755);
+  const r = run(['100'], { AGENT_CMD: 'codex exec', IMPLEMENTER_ARGS: '' });
+  assert.notEqual(r.status, 0, 'a codex stand-in that commits nothing stops the loop');
+  assert.deepEqual(log(), ['codex-called exec']);
+  assert.match(r.stdout, /the implementer made no commit/);
+});
+
+test('the dry run picks Sonnet by default and Opus for a gated path', t => {
+  const { run, work } = scratch(t, { prs: [
+    { number: 1, labels: [], comments: [], files: ['src/a.mjs'] },
+    { number: 2, labels: [], comments: [], files: ['docs/x.md', 'infra/deploy.yml'] },
+  ] });
+  mkdirSync(join(work, '.agents'));
+  writeFileSync(join(work, '.agents', 'gated-paths'), '# gated\ninfra/\n');
+  const pick = pr => run(['100', String(pr)]).stdout.trim();
+  assert.deepEqual([1, 2].map(pick), ['sonnet-args', 'opus-args']);
+});
+
+test('a reviewer that never approves leaves the PR labelled after one fix round, and the loop stops on that slice', t => {
+  const { run, gh, log } = scratch(t);
+  const r = run(['100'], { FAKE_VERDICT: 'changes' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stopped on #201: not approved after one fix round/);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'reviewer', 'implementer', 'reviewer']);
+  const [pr, ...rest] = gh().prs;
+  assert.deepEqual(rest, [], 'the second slice is never started');
+  assert.deepEqual([pr.ready, pr.labels], [false, ['lane:owner']]);
+});
+
+test('a failing required check blocks the review: the fix round runs, the PR is labelled and no reviewer ran', t => {
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], checksFail: true });
+  const r = run(['100'], { REQUIRED_CHECKS: '' });
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer']);
+  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+});
+
+test('a required check that registers only after the push is waited for, and the local gate does not stand in for it', t => {
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1 });
+  const r = run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', VERIFY_CMD: 'false' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 2, 'no fix round was spent on a check that had not registered yet');
+});
+
+test('a required check that never registers leaves the PR unready and labelled', t => {
+  const { run, gh } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1000 });
+  assert.notEqual(run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
+  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+});
+
+test('required checks set through rulesets alone are waited for, not skipped for the local gate', t => {
+  const rules = [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'verify' }] } }, { type: 'deletion' }];
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], noProtection: true, rules, appearAfter: 1 });
+  const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', VERIFY_CMD: 'false' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 2);
+});
+
+test('with no source of required checks the loop fails closed: it waits for the PR\'s own checks and never readies without them', t => {
+  const none = scratch(t, { noProtection: true });
+  assert.notEqual(none.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
+  assert.deepEqual([none.gh().prs[0].ready, none.gh().prs[0].labels], [false, ['lane:owner']]);
+  const own = scratch(t, { noProtection: true, requiredChecks: ['verify'], appearAfter: 1 });
+  assert.equal(own.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0, 'the verify check registers and passes');
+  const other = scratch(t, { noProtection: true, requiredChecks: ['ci'] });
+  assert.notEqual(other.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0, 'a check that is not the verify check does not stand in for it');
+});
+
+test('with no required check known the loop waits on the verify check alone: a failing other check does not fail the round', t => {
+  const { run, gh } = scratch(t, { noProtection: true, requiredChecks: ['web', 'verify'], buckets: { web: 'fail' } });
+  assert.equal(run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0);
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  const red = scratch(t, { noProtection: true, requiredChecks: ['web', 'verify'], buckets: { verify: 'fail' } });
+  assert.notEqual(red.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0, 'a failing verify check still fails it');
+});
+
+test('a fix round that makes no new commit stops at once without judging the same head again', t => {
+  const { run, gh, log } = scratch(t);
+  const r = run(['100'], { FAKE_VERDICT: 'changes', FAKE_ONCE: '1' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stopped on #201: no fix commit/);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'reviewer', 'implementer']);
+  assert.deepEqual(gh().prs[0].labels, ['lane:owner']);
+});
+
+test('rerunning the loop resumes a slice: its worktree, branch and PR are reused', t => {
+  const { run, gh, work } = scratch(t);
+  assert.notEqual(run(['100'], { FAKE_VERDICT: 'changes' }).status, 0);
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => [p.number, p.ready]), [[301, true], [302, true]], 'slice 201 kept PR 301');
+  rmSync(join(work, '.worktrees', 'loop-201'), { recursive: true, force: true });
+  git(work, 'worktree', 'prune');
+  assert.equal(run().status, 0, 'a branch with no worktree is checked out again');
+});
+
+test('the composed prompts state the loop contract over the drive steps they wrap', t => {
+  const { run, prompt } = scratch(t);
+  assert.equal(run().status, 0);
+  assert.match(prompt('implementer'), /plain `git commit`/);
+  assert.match(prompt('reviewer'), /<!-- loop:verdict head=[0-9a-f]+ approved\|changes -->/);
+  assert.match(prompt('reviewer'), /not through review-post/);
+});
+
+test('an implementer that commits nothing on a dependent slice stops the loop even though its blocker branch has commits', t => {
+  const { run, gh } = scratch(t);
+  const r = run(['100'], { FAKE_NO_COMMIT_ISSUE: '202' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stopped on #202: the implementer made no commit/);
+  assert.equal(gh().prs[0].ready, true);
+});
+
+test('a session that overruns the cap is stopped', t => {
+  const { run, log } = scratch(t);
+  const r = run(['100'], { FAKE_SLEEP: '30', CAP_SECS: '1' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /implementer failed or hit its cap/);
+  assert.equal(log().length, 1);
+});
+
+test('one identity runs every session: no token is handed to any role, and the loop names no reviewer account variable', t => {
+  const { run, log } = scratch(t);
+  assert.equal(run().status, 0);
+  assert.ok(log().every(l => !l.includes('token=') || l.includes('token=none')));
+  assert.doesNotMatch(readFileSync(recipe, 'utf8'), /REVIEWER_(TOKEN|USER|LOGIN)/);
+});
+
+const PUB_STATE = { visibility: 'PUBLIC', blockedBy: {}, subIssues: [201, 202, 203, 204, 205], issues: Object.fromEntries([[100, 'o'], [201, 'o'], [202, 'mallory'], [203, 'mallory'], [204, 'mallory'], [205, 'ann']].map(([n, u]) => [n, { number: n, title: `t${n}`, body: `Do ${n}`, state: 'open', user: { login: u } }])),
+  timeline: { 203: [{ event: 'labeled', label: { name: 'owner:approved' }, actor: { login: 'o' }, created_at: '2026-01-02' }], 204: [{ event: 'labeled', label: { name: 'owner:approved' }, actor: { login: 'o' }, created_at: '2026-01-02' }], 202: [{ event: 'labeled', label: { name: 'owner:approved' }, actor: { login: 'mallory' }, created_at: '2026-01-02' }] },
+  edits: { 203: [{ editor: { login: 'o' }, createdAt: '2026-01-03' }], 204: [{ editor: { login: 'mallory' }, createdAt: '2026-01-03' }] } };
+
+test('in a public repository only owner, trusted-author and owner-approved issues are picked, and a later outsider edit voids the approval', t => {
+  const { run, log } = scratch(t, PUB_STATE);
+  const r = run(['100'], { GH_LOGIN: 'o', TRUSTED_AUTHORS: 'ann' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(log().filter(l => l.startsWith('implementer')).map(l => l.split(' ')[1]), ['issue=201', 'issue=203', 'issue=205']);
+  assert.match(r.stdout, /skipped #202: untrusted author/);
+  assert.match(r.stdout, /skipped #204: untrusted author/);
+});
+
+test('in a private repository the author of an issue does not matter', t => {
+  const { run, log } = scratch(t, { ...PUB_STATE, visibility: 'PRIVATE' });
+  assert.equal(run(['100'], { GH_LOGIN: 'o' }).status, 0);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 5);
+});
+
+test('in a public repository a verdict comment from an untrusted author is dropped, so the PR is not approved', t => {
+  const { run, gh } = scratch(t, { ...PUB_STATE, subIssues: [201] });
+  assert.notEqual(run(['100'], { GH_LOGIN: 'mallory' }).status, 0);
+  assert.equal(gh().prs[0].ready, false);
+  assert.equal(gh().merges, undefined);
+});
+
+test('fallback mode (plan without branch protection) never merges either: the PR is marked ready and left for the owner', t => {
+  const { run, gh } = scratch(t, { plan403: true, requiredChecks: ['verify'] }); // the plan's 403 body on stdout is not a required check name
+  const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().merges, undefined, 'no gh pr merge runs');
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  assert.doesNotMatch(r.stdout, /merged/);
+});
+
+test('without an approval on the head the PR is neither ready nor merged, in either mode', t => {
+  for (const state of [{}, { plan403: true }]) {
+    const s = scratch(t, state);
+    assert.notEqual(s.run(['100'], { FAKE_VERDICT: 'changes' }).status, 0);
+    assert.equal(s.gh().merges, undefined);
+    assert.equal(s.gh().prs[0].ready, false);
+  }
+});
+
+test('the loop and hook carry their line budgets and name no person, account or path of the author', () => {
+  const lines = f => readFileSync(f, 'utf8').split('\n').length - 1;
+  assert.ok(lines(recipe) + lines(hook) + lines(join(loopDir, 'check-protection.sh')) <= 150, 'loop, hook and check total 150 lines');
+  for (const f of [recipe, hook]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--auto|--admin/i, f);
+});
+
+test('the pre-push hook refuses a push to the default branch and a force-push, and allows a feature branch', t => {
+  const { work } = scratch(t);
+  git(work, 'config', 'core.hooksPath', loopDir);
+  const push = (...args) => spawnSync('git', ['-C', work, 'push', ...args], { encoding: 'utf8' });
+  writeFileSync(join(work, 'a.txt'), 'a');
+  git(work, 'add', '.'); git(work, 'commit', '-qm', 'a');
+  assert.match(push('origin', 'main').stderr, /refusing a push to the default branch/);
+  git(work, 'switch', '-q', '-c', 'feature');
+  assert.equal(push('-u', 'origin', 'feature').status, 0);
+  git(work, 'commit', '-q', '--amend', '-m', 'rewritten');
+  const forced = push('--force', 'origin', 'feature');
+  assert.notEqual(forced.status, 0);
+  assert.match(forced.stderr, /refusing a force-push/);
+});
+
+test('with VERIFY_CMD unset the loop fails naming the variable, before any gh call or agent session', t => {
+  const { run, log, gh } = scratch(t);
+  const r = run(['100'], { VERIFY_CMD: undefined });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /VERIFY_CMD is not set/);
+  assert.deepEqual(log(), []);
+  assert.deepEqual(gh().prs, []);
+});
+
+test('FIX_CMD, when set, is told to the implementer to run before the gate', t => {
+  const { run, prompt } = scratch(t);
+  assert.equal(run(['100'], { FIX_CMD: 'make fmt' }).status, 0);
+  assert.match(prompt('implementer'), /`make fmt`[^\n]*before the gate/);
+});
