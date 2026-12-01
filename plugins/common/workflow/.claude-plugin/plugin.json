@@ -1,5 +1,5 @@
 {
-  "name": "filipkrawiec-workflow",
+  "name": "workflow",
   "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
   "version": "11.132.7",
   "skills": "./skills/"

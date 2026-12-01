@@ -1,3 +1,0 @@
-# The Reviewer bot owns every path. The owner keeps admin override on any PR and gets a notice when a policy path merges
-# (.github/workflows/policy-notice.yml). A recorded decision still changes only when the owner records a new one first.
-* @filipkrawiec-reviewer

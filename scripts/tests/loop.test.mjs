@@ -131,17 +131,15 @@ test('`codex exec` as AGENT_CMD reaches the implementer step', t => {
   assert.match(r.stdout, /the implementer made no commit/);
 });
 
-test('the dry run picks Sonnet for R0 and R1, and Opus for risk:R2 and for a gated path', t => {
+test('the dry run picks Sonnet by default and Opus for a gated path', t => {
   const { run, work } = scratch(t, { prs: [
-    { number: 1, labels: ['risk:R1'], comments: [], files: ['src/a.mjs'] },
-    { number: 2, labels: ['risk:R2'], comments: [], files: ['src/a.mjs'] },
-    { number: 3, labels: ['risk:R0'], comments: [], files: ['docs/x.md', 'infra/deploy.yml'] },
-    { number: 4, labels: [], comments: [], files: ['docs/x.md'] },
+    { number: 1, labels: [], comments: [], files: ['src/a.mjs'] },
+    { number: 2, labels: [], comments: [], files: ['docs/x.md', 'infra/deploy.yml'] },
   ] });
   mkdirSync(join(work, '.agents'));
   writeFileSync(join(work, '.agents', 'gated-paths'), '# gated\ninfra/\n');
   const pick = pr => run(['100', String(pr)]).stdout.trim();
-  assert.deepEqual([1, 2, 3, 4].map(pick), ['sonnet-args', 'opus-args', 'opus-args', 'sonnet-args']);
+  assert.deepEqual([1, 2].map(pick), ['sonnet-args', 'opus-args']);
 });
 
 test('a reviewer that never approves leaves the PR labelled after one fix round, and the loop stops on that slice', t => {

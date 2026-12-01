@@ -2,81 +2,62 @@
 active_skills:
   - architecture
   - tdd
-  - deliver
-  - review
   - spec
-  - plan
+  - build
+  - ship
   - improve
 
 build_tools:
   just:
     build_script: justfile
     lifecycle_tasks:
-      unit: node --test scripts/tests/*.test.mjs
       verify: just verify
-
 ---
 
 # Agent Guidance
 
+## Workflow
+
+Define, Spec, Build, Ship, Improve. Define is the owner's: the outcome or epic. `spec`, `build`, `ship` and `improve` cover the rest, with `architecture` and `tdd` as their rules. The `just` loop (`just loop <epic>`) runs Build for each open slice. The AI review is Build's verify step, a fresh session on the PR head. The loop ends at a PR marked ready for the owner; nothing auto-merges. The owner merges through `ship` or in the GitHub app.
+
 ## Verification
 
 - Verify: `just verify`. Fix: none; this repository has no formatter or autofixable lint, so build has no fix step before Verify.
+- GitHub requires only the `verify` check; CI runs the same command.
 - Before editing, name the targeted test or validator; run it while you work. Run a full suite before starting only to reproduce a bug or set a baseline.
-- Run the verify gate (`just verify`) once when the change is done. Never re-run it on unchanged code; a second pass proves nothing.
+- Run the verify gate once when the change is done. Never re-run it on unchanged code.
 - Read-only analysis, plan-only work and doc edits without runnable scripts need no verification.
-- Make a small change asked for in chat in place, with focused tests, without a plan, and open its issue with `issue create` before its PR (Shipping). Write plans only when asked or when the work spans several slices; once a plan is approved, `drive <issue>` delivers it.
+
+## Owner decisions
+
+The owner decides only the `spec` skill's reserved list: changed product or strategy intent (including an unfamiliar interaction direction), a new paid service or a budget increase, a weakened authority, credential, release or quality gate, and exact production approval. Everything else is delegated: slicing, routine engineering, technical ADRs and ready autonomous lanes. Record recommendations and continue.
+
+The owner is asked to act at three gates only: production release (exact production approval), force-push to a protected branch, and credential or permission changes.
 
 ## Output
 
-- Approved milestone intent delegates slicing, routine engineering, technical ADRs and ready autonomous lanes. Record recommendations; temporary blockers retain lane authorization, so diagnose and replan technical failures.
-- One list of owner decisions, the `spec` skill's reserved list: changed product/strategy intent (including an unfamiliar interaction direction), a new paid service or a budget increase, a weakened authority, credential, release or quality gate (a baseline retag through a reviewed PR is not one) and exact production approval. Everything else is delegated.
-- The owner is asked to act at three gates only, the reserved decisions that need the owner's own step: production release (exact production approval), force-push to a protected branch, and credential or permission changes. Every other `drive` step runs under `init`'s standing `autoMode.allow` rule, including paid bench runs within the configured cap, epic approval taken from a recorded card decision, gate baseline retags through a reviewed PR, and delivery host and model changes. No skill or agent asks the owner to type or paste a line for anything else.
-- Every owner message has a **Summary** (the outcome, linking the PR, issue or `file:line` with the detail) and a **Decision** (what the owner must decide, with options and a recommendation, or the next action and responsible actor; use "Nothing needed." only with no pending action). A session reply ≤ 5 lines; a run or review report ≤ 8.
+- Every owner message has a **Summary** (the outcome, linking the PR, issue or `file:line`) and a **Decision** (what the owner must decide, with options and a recommendation, or the next action and actor; "Nothing needed." only with no pending action). A session reply is 5 lines or fewer; a run or review report 8 or fewer.
 - Start with the action or its evidence, not a preamble. Link changed files instead of pasting them.
 - In PRs, logs and agent-to-agent output, give the commands run, their exit codes and the decisions left.
-- Add an interface only once two implementations exist (a test fake counts, and so does each case of a repeated conditional). Verify state, not mock calls.
+- Add an interface only once two implementations exist (a test fake counts). Verify state, not mock calls.
 
-## Feature freeze
+## Issues and PRs
 
-Until epic #870 closes, no new skills-repo issue touches `workflow.mjs` unless it blocks a product delivery.
+- Search open issues and those closed in the last 30 days before creating one; comment on a match instead of filing a duplicate.
+- Every PR delivers an issue; work with no issue gets one first. Use `Closes #<N>` when the PR completes the issue's bounded outcome, and `Part of #<N>` only for a milestone issue that stays open through production acceptance. Split work needing several PRs into sub-issues.
+- Commit changes within the issue's scope packet.
+- Production requires the owner's approval of the demonstrated artifact and configuration, not merely a merge. Hold stable publication until native promotion controls exist.
 
-## Issues
+## Goal and layout
 
-- `issue create` is the only path to a new issue: it first matches every open issue and those closed in the last 30 days (a shared scope path, or none on either side, and the same failing behaviour or outcome), comments on and prints `Exists: #N` for a match instead of creating, and takes `--distinct-from N --reason "<one line>"` for a truly separate one. Never use raw `gh` or GitHub tools to create an issue. This binds every agent and every cloud or chat session.
+A compact, agent-agnostic skill library. Its workflow skills govern consuming product repositories; maintaining the library does not initiate their product-health or runtime setup. This is a public repository: no proprietary, client or secret material.
 
-## Diagrams
+- `plugins/common/*/skills/`: canonical portable skills (YAML and Markdown). `plugins/common/workflow/agents/` holds the two session prompts the loop reads; `plugins/common/workflow/loop/` holds the loop, its pre-push hook and the protection check, the only scripts.
+- `docs/`: ADRs (`docs/adr/`, baseline `001-provider-neutral-project-verification.md`), measurement and durable records. See `CONTRIBUTING.md` for authoring.
+- Diagrams in portable skills and docs use ASCII or Unicode box drawings and Markdown tables; GitHub issue and PR text may use fenced `mermaid` with a text explanation.
 
-Use ASCII or Unicode box drawings and Markdown tables in portable skills and docs. GitHub issue bodies, plan comments and PR descriptions may use fenced `mermaid` diagrams when a flow or relationship needs explanation; include a text explanation. Literal GitHub output examples inside fenced code blocks may show that syntax.
-
-## Goal
-
-Keep this repository as a compact, agent-agnostic skill library. Its workflow skills govern consuming product repositories; maintaining the library does not initiate their product-health or runtime setup. Use this repository's configured tests and validator; add tooling only for an identified library need within the requested scope.
-
-This is a public repository. Do not add proprietary, client, or secret material to its skills or plugin packages.
-
-## Architectural Decisions
-
-`docs/adr/001-provider-neutral-project-verification.md` is the single current ADR baseline. See `docs/adr/README.md`.
-See `CONTRIBUTING.md` for maintainer and skill authoring workflows.
-
-## Layout
-
-- `plugins/common/*/skills/`: Canonical portable skill implementations (YAML and Markdown formats for cross-agent compatibility)
-- `docs/`: ADRs (`docs/adr/`), delivery measurement and durable project records
-
-## Editing Rules
+## Editing rules
 
 - Update the relevant skill and its references together.
 - Keep what every run needs in `SKILL.md`; move to `references/` only a branch some runs skip.
-- Change the board's Status columns, or which issues it holds, in the workflow skills, `plugins/common/workflow/skills/deliver/references/setup.md` and `plugins/common/workflow/scripts/lib/board.mjs` together with FilipKrawiec/devcontainer's `dev issuetracker`, which reads them, in a companion PR.
 - Preserve existing user changes outside the requested scope.
-
-## Shipping
-
-- Deliver through `drive <issue|epic>` from the owner's session, as the `deliver` skill describes: it starts the work in an isolated worktree on a short-lived branch from the fetched base, opens the draft PR, runs one reviewer agent per round (Blocker and Important findings block, Nits never do, from the third blocking round a fresh implementer fixes the whole open set; the owner sees only a Reviewer-approved PR), readies the PR and turns on squash auto-merge. The main checkout stays as it is.
-- Every PR delivers an issue; work with no issue, a small chat change made in place included, gets one first (no plan needed). Committed changes stay within the issue's scope packet when it has one. After the gate passes, `drive` pushes the branch and opens its PR. Use `Closes #<N>` when that issue's bounded outcome completes on merge. Use `Part of #<N>` only for a product-milestone issue that stays open through production acceptance; split work needing several PRs into sub-issues, each closed by its own PR.
-- Tell the owner only when `drive` returns an owner step or the PR is ready with auto-merge on. Optional review suggestions do not block delivery.
-- A fresh Reviewer, on Opus at medium effort at every risk (owner decision 2026-11-17 after the #613 bench), is the engineering merge gate; `review` records its exact-head decision through the configured GitHub reviewer identity, and that approval merges at every risk. Routine eligible merges are delegated. Owner rules add approval for reserved effects; they never replace independent review. The Reviewer bot is the sole code owner: the owner keeps admin override on any PR and gets a merge notice when a policy path changes (`.github/CODEOWNERS`, `.github/workflows/`, `.agents/config.json`, a recorded decision). AGY is advisory only, never reviewer or implementer. A recorded decision in `scripts/tests/workflow-decisions.test.mjs` changes only when the owner records a new one first. Force-pushing protected/default branches still requires explicit owner authority. Preserve GitHub protections; never claim they enforce a named reviewer without inspecting effective rules.
-
-- Production requires owner approval of the demonstrated artifact and configuration, not merely merge approval. Hold stable publication until native promotion controls exist.

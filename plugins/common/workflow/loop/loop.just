@@ -26,8 +26,8 @@ loop epic dry='':
     owner_approved() { local t; t=$(gh api "repos/$R/issues/$1/timeline" --paginate --jq '[.[]|select(.event=="labeled" and .label.name=="owner:approved" and ((" "+.actor.login+" ")|inside(env.TRUST)))|.created_at]|last // empty'); [ -n "$t" ] || return 1
       local ed; ed=$(gh api graphql -F o='{owner}' -F r='{repo}' -F n="$1" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(first:50){nodes{editor{login}createdAt}}}}}' --jq ".data.repository.issue.userContentEdits.nodes[]|select(.createdAt>\"$t\")|.editor.login") || return 1 # fail closed: an error body is not a list of editors
       for e in $ed; do trusted "$e" || return 1; done; }
-    reviewer_args() { # Opus for risk:R2 or a path in the gated-paths file, else Sonnet
-      local f p; gh pr view "$1" --json labels --jq '.labels[].name' | grep -qx 'risk:R2' && { echo "$REVIEWER_ARGS_OPUS"; return; }
+    reviewer_args() { # Opus for a path in the gated-paths file, else Sonnet
+      local f p
       for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do
         [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_OPUS"; return; }; done; done
       echo "$REVIEWER_ARGS_SONNET"; }
@@ -38,8 +38,8 @@ loop epic dry='':
     stop() { say "stopped on #$n: $1"; post
       [ -n "$PR" ] && { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null
         gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; }; exit 1; }
-    task() { TASK=$(mktemp); OUT=$(mktemp); local c='Loop contract (it overrides any drive, brief, CLI or review-post step above): commit with plain `git commit` in this checkout; never push.'
-      [ "$1" = reviewer ] && c='Loop contract (it overrides any drive, brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
+    task() { TASK=$(mktemp); OUT=$(mktemp); local c='Loop contract (it overrides any brief, CLI or review-post step above): commit with plain `git commit` in this checkout; never push.'
+      [ "$1" = reviewer ] && c='Loop contract (it overrides any brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
       { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\n%s\n' "$2" "$c"
         [ -n "$FIX_CMD" ] && printf 'Fix: run `%s` before the gate; never hand-edit formatting.\n' "$FIX_CMD"
         printf 'Gate: `%s`. The loop pushes, opens the PR and posts the cost comment; you do not.\n' "$VERIFY_CMD"; } >"$TASK"; }

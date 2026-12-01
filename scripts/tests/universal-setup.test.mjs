@@ -9,17 +9,11 @@ const read = path => readFileSync(resolve(root, path), 'utf8');
 const tracked = () => spawnSync('git', ['-C', root, 'ls-files', 'README.md', 'plugins'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
 
 // The documented check: grep -rniE 'filipkrawiec|stagely|acostrava|ostrava' over every tracked file under plugins/ and the README.
-// Each exclusion is removed by #878 (rename of the marketplace and plugin IDs and the CLI's own defaults).
-const excluded = [
-  /^plugins\/common\/workflow\/scripts\//, // removed by #878
-  /^plugins\/common\/[^/]+\/\.claude-plugin\/plugin\.json$/, // removed by #878
-  /^plugins\/common\/[^/]+\/package-metadata\.json$/, // removed by #878
-];
-const installLine = /FilipKrawiec\/skills|filipkrawiec-(core|workflow)@filipkrawiec/; // README install lines, removed by #878
+const installLine = /FilipKrawiec\/skills/; // the README's marketplace source is the repository itself
 
 test('no tracked README, loop, skill, agent or hook file names the author, a bot, a product, a local path or a machine', () => {
   const hits = [];
-  for (const file of tracked().filter(f => !excluded.some(x => x.test(f)))) {
+  for (const file of tracked()) {
     read(file).split('\n').forEach((line, i) => {
       if (file === 'README.md' && installLine.test(line)) return;
       if (/filipkrawiec|stagely|acostrava|ostrava/i.test(line) || line.includes('/Users/')) hits.push(`${file}:${i + 1}`);
@@ -37,9 +31,8 @@ test('the README setup section has the four steps in order', () => {
   assert.deepEqual([...at].sort((a, b) => a - b), at);
   const steps = [section(readme, '### 1.', '### 2.'), section(readme, '### 2.', '### 3.'), section(readme, '### 3.', '### 4.'), section(readme, '### 4.', '## Optional editor hook')];
   assert.match(steps[0], /\/plugin marketplace add/);
-  assert.match(steps[0], /\/plugin install filipkrawiec-workflow@filipkrawiec/);
-  assert.match(steps[0], /\/plugin install filipkrawiec-core@filipkrawiec/);
-  assert.match(steps[0], /#878/);
+  assert.match(steps[0], /\/plugin install workflow@skills/);
+  assert.match(steps[0], /\/plugin install core@skills/);
   for (const placeholder of ['<verify command>', '<fix command>', '<architecture lint command>', '<layout', '<exemplar']) assert.ok(steps[1].includes(placeholder), placeholder);
   assert.match(steps[2], /check-protection\.sh/);
   assert.match(steps[3], /AGENT_CMD/);
@@ -68,7 +61,7 @@ test('the README documents an optional editor hook that runs the AGENTS.md fix c
 
 test('the README documents an agent-runnable install, both protection modes, who merges, and the public-repository trust rule', () => {
   const steps = [section(readme, '### 1.', '### 2.'), section(readme, '### 3.', '### 4.'), section(readme, '### 4.', '## Optional editor hook')];
-  assert.match(steps[0], /^claude plugin install filipkrawiec-workflow@filipkrawiec$/m);
+  assert.match(steps[0], /^claude plugin install workflow@skills$/m);
   assert.match(steps[1], /`protected` or `fallback`/);
   assert.match(steps[1], /not enforced server-side/);
   assert.match(steps[2], /never merges/);

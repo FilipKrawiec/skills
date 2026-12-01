@@ -1,14 +1,7 @@
 {
-  "name": "filipkrawiec-core",
+  "name": "core",
   "version": "11.132.7",
   "description": "Core agentic software engineering skills for domain modeling and architecture.",
-  "author": {
-    "name": "Filip Krawiec",
-    "email": "contact@filipkrawiec.com",
-    "url": "https://github.com/FilipKrawiec"
-  },
-  "repository": "https://github.com/FilipKrawiec/skills",
-  "homepage": "https://github.com/FilipKrawiec/skills",
   "license": "UNLICENSED",
   "keywords": [
     "skills",
@@ -18,10 +11,9 @@
     "agentic-workflow"
   ],
   "interface": {
-    "displayName": "Filip Krawiec Core Skills",
+    "displayName": "Core Skills",
     "shortDescription": "Core agentic software engineering skills.",
     "longDescription": "Core agentic software engineering skills for domain modeling and architecture.",
-    "developerName": "Filip Krawiec",
     "category": "Productivity",
     "capabilities": [
       "Write"

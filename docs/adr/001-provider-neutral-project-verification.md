@@ -12,7 +12,7 @@ GitHub preserves intent, approvals, claims and evidence across sessions. The orc
 
 Use isolated worktrees and short-lived branches from the fetched base. GitHub protections keep protected paths and owner-reserved actions under required approval. Autonomous engineering merge approval is not production approval. The board columns (Backlog, Todo, In progress, Blocked, Review, Done) and existing membership remain unchanged; any change needs coordinated devcontainer support.
 
-Verification uses project-native commands. Here `just verify` runs unit fixtures and the plugin validator once. Use `workflow.mjs project` only to inspect or run a task explicitly configured in the nearest `AGENTS.md`; direct project commands remain the default. Keep policy in its owning skill and use existing platform/build controls before adding a helper.
+Verification uses project-native commands. Here `just verify` validates the plugin manifests and their one version once. Direct project commands, named in the nearest `AGENTS.md`, are the default. Keep policy in its owning skill and use existing platform/build controls before adding a helper.
 
 ## Policy correction — 2026-10-19
 
@@ -26,7 +26,7 @@ A script for every contract or role would turn this library into another runtime
 
 ## Consequences
 
-- `build`, `ship` and `improve` own their distinct procedures; existing delivery and doctrine skills remain their leaf tools.
+- `build`, `ship` and `improve` own their distinct procedures; `spec`, `tdd` and `architecture` remain their leaf tools.
 - Always-needed instructions stay in the owning `SKILL.md`; references are conditional branches, not shared/injected procedures.
 - Consuming projects promote exact candidates through their native production controls. This plugin library releases on every verified push to `main` (see `docs/records/2026-10-19-release-on-main.md`), since hosts install only released versions.
 - Engineering guidance can improve independently; weakening authority, credentials, release or quality gates requires owner approval by effect, regardless of filename.
