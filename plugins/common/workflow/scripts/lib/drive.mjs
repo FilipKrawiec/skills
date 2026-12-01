@@ -59,18 +59,14 @@ export const driveHeadlessArgs = sessionId => ['-p', ...(sessionId ? ['--session
 export const driveSessionCommand = target => `claude --model ${driveSession.model} --effort ${driveSession.effort} "/deliver drive ${target}"`;
 export const modelFor = risk => sessionFor('implementer', risk).model;
 export const modelForStep = (step, risk, round = 0) => sessionFor(step.agent, risk, { round, fresh: Boolean(step.fresh) }).model;
-// AGY is advisory only: in the 2026-11-16 dry run its Flash reviewer approved two defective PRs. It may second-guess a risk,
-// improve the process or take a custom responsibility, never deliver or judge a PR.
-const advisoryAgy = 'AGY is advisory only; it may take the devops risk second opinion, the improver or a custom responsibility';
-const deliveryRoles = ['reviewer', 'implementer', 'freshImplementer'];
+// The Antigravity (agy) host was removed: AGY never delivered or judged a PR (its Flash reviewer approved two defective PRs on 2026-11-16), and its session wrapper is gone.
+const removedAgy = 'AGY is advisory only and the Antigravity host was removed; configure codex or claude';
+const usesAgy = configured => (Array.isArray(configured) ? configured : [configured]).some(choice => choice?.host === 'agy');
 function validateDelivery(delivery) {
   if (delivery == null) return;
   const rates = delivery.rates;
   if (rates != null && (typeof rates !== 'object' || Array.isArray(rates) || Object.values(rates).some(rate => !Array.isArray(rate) || rate.length !== 4 || rate.some(price => !Number.isFinite(price) || price < 0)))) throw new Error('Configure delivery.rates as model fragment to [input, output, cache read, cache write] USD per million tokens');
-  for (const role of deliveryRoles) {
-    const configured = delivery.roles?.[role];
-    if ((Array.isArray(configured) ? configured : [configured]).some(choice => choice?.host === 'agy')) throw new Error(`delivery.roles.${role} cannot use host "agy": ${advisoryAgy}`);
-  }
+  for (const [role, configured] of Object.entries(delivery.roles || {})) if (usesAgy(configured)) throw new Error(`delivery.roles.${role} cannot use host "agy": ${removedAgy}`);
 }
 // Missing configuration retains the existing Claude delivery behavior for migration.
 export function deliveryAssignment(delivery, step, risk, round = 0) {
@@ -80,18 +76,14 @@ export function deliveryAssignment(delivery, step, risk, round = 0) {
   if (pricingOnly) validateDelivery(delivery);
   if (delivery == null || pricingOnly) return { host: 'claude', model: modelForStep(step, risk, round), effort, session: step.agent === 'reviewer' ? 'separate' : 'subagent' };
   if (!delivery || typeof delivery !== 'object' || !['codex', 'claude'].includes(delivery.orchestrator)) throw new Error('Unsupported delivery orchestrator; configure codex or claude after verifying host capabilities');
-  if (delivery.executables != null && (typeof delivery.executables !== 'object' || Array.isArray(delivery.executables) || Object.entries(delivery.executables).some(([host, path]) => !['codex', 'claude', 'agy'].includes(host) || typeof path !== 'string' || !path.trim()))) throw new Error('Configure delivery.executables as host-to-executable paths');
+  if (delivery.executables != null && (typeof delivery.executables !== 'object' || Array.isArray(delivery.executables) || Object.entries(delivery.executables).some(([host, path]) => !['codex', 'claude'].includes(host) || typeof path !== 'string' || !path.trim()))) throw new Error('Configure delivery.executables as host-to-executable paths');
   validateDelivery(delivery);
   if (step.agent === 'conflict-resolver' && !delivery.roles?.['conflict-resolver']) return { host: delivery.orchestrator, model: 'haiku', effort, session: 'subagent' };
   const roleName = step.agent === 'implementer' && step.fresh ? 'freshImplementer' : step.agent;
   const configured = delivery.roles?.[roleName];
   const choices = Array.isArray(configured) ? configured : [configured];
-  if (!choices.length || choices.some(role => !role || !['codex', 'claude', 'agy'].includes(role.host) || typeof role.model !== 'string' || !role.model.trim())) throw new Error(`Configure delivery.roles.${roleName} with a supported host and model`);
+  if (!choices.length || choices.some(role => !role || !['codex', 'claude'].includes(role.host) || typeof role.model !== 'string' || !role.model.trim())) throw new Error(`Configure delivery.roles.${roleName} with a supported host and model`);
   const role = choices[0];
-  if (role.host === 'agy') {
-    if (step.agent !== 'devops') throw new Error(`AGY ${step.agent} dispatch is unverified; reorder delivery.roles.${roleName} to a supported host and rerun drive with the existing work state`);
-    return { host: role.host, model: role.model, effort, session: 'native' };
-  }
   if (step.agent !== 'reviewer' && role.host !== delivery.orchestrator) throw new Error(`Unsupported cross-host subagent for ${step.agent}; resume drive in the ${role.host} orchestrator or reorder delivery.roles.${roleName} to the current orchestrator, preserving the work state`);
   return { host: role.host, model: role.model, effort, session: step.agent === 'reviewer' ? 'separate' : 'subagent' };
 }
@@ -1255,7 +1247,6 @@ function instruction(io, facts, step, lanes) {
   if (step.reason) out.reason = step.reason;
   if (step.resume) out.resume = true;
   if (step.handoff) out.handoff = true;
-  if (host === 'agy') out.command = ['node', fileURLToPath(new URL('../agy-session.mjs', import.meta.url)), lanes.delivery?.executables?.agy || 'agy', step.agent, model, brief];
   // The epic outcome review has no PR to claim: the Reviewer runs in its own session and posts one comment; the wrapper only records its usage on the epic.
   if (step.agent === 'reviewer' && !pr) out.command = ['node', fileURLToPath(new URL('../review-session.mjs', import.meta.url)), '--epic', String(issue.number), ...reviewerCommand(model, brief, `epic-${issue.number}-${step.mode === 'design-gate' ? 'design' : 'outcome'}`, host, lanes.delivery?.executables?.[host] || host, effort)];
   else if (step.agent === 'reviewer') out.command = ['node', fileURLToPath(new URL('../review-session.mjs', import.meta.url)), String(pr.number), pr.headRefOid, ...reviewerCommand(model, brief, `review-${pr.number}-r${step.round}`, host, lanes.delivery?.executables?.[host] || host, effort)];

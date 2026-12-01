@@ -61,7 +61,7 @@ See `CONTRIBUTING.md` for maintainer and skill authoring workflows.
 
 ## Layout
 
-- `plugins/common/*/skills/`: Canonical portable skill implementations (YAML and Markdown formats for cross-agent compatibility with Codex, Claude, etc.)
+- `plugins/common/*/skills/`: Canonical portable skill implementations (YAML and Markdown formats for cross-agent compatibility)
 - `docs/`: ADRs (`docs/adr/`), delivery measurement and durable project records
 
 ## Editing Rules

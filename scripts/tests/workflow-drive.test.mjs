@@ -1833,41 +1833,13 @@ test('draft title prefers a conventional issue title and skips base merge commit
   }
 });
 
-test('AGY custom responsibility grants only the existing brief and validates its hand-back', async t => {
+test('an agy host is refused up front for a custom responsibility, an agent step and an executable', async () => {
   const { runResponsibility } = await import('../../plugins/common/workflow/scripts/lib/responsibility.mjs');
-  const { mkdtempSync, writeFileSync, rmSync, realpathSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'agy-test-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const brief = join(dir, 'a "quoted" brief.md');
-  writeFileSync(brief, 'brief');
-  const delivery = { orchestrator: 'codex', roles: { design: { host: 'agy', model: 'model' } }, executables: { agy: 'custom-agy' } };
-  let invocation;
-  const output = runResponsibility(delivery, 'design', brief, (host, args) => { invocation = { host, args }; return { status: 0, stdout: 'status: done\nnote: complete\n' }; });
-  assert.equal(output, 'status: done\nnote: complete\n');
-  assert.equal(invocation.host, 'custom-agy');
-  assert.deepEqual(JSON.parse(invocation.args[invocation.args.indexOf('--settings') + 1]), { permissions: { allow: [`read_file(${realpathSync(brief)})`] } });
-  assert.equal(invocation.args[invocation.args.indexOf('--model') + 1], 'model');
-  assert.match(invocation.args.at(-1), /responsibility: design/);
-  assert.throws(() => runResponsibility(delivery, 'design', join(dir, 'missing'), () => { throw Error('must not invoke'); }), /brief/i);
-  assert.throws(() => runResponsibility(delivery, 'design', brief, () => ({ status: 1, stderr: 'unsupported model' })), /unsupported model/);
-  assert.throws(() => runResponsibility(delivery, 'design', brief, () => ({ status: 0, stdout: 'bad' })), /malformed hand-back/);
-});
-
-test('AGY rejects permission metacharacters in brief paths', async t => {
-  const { runResponsibility } = await import('../../plugins/common/workflow/scripts/lib/responsibility.mjs');
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'agy-unsafe-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const delivery = { orchestrator: 'codex', roles: { design: { host: 'agy', model: 'm' } } };
-  for (const char of ['*', '?', '[', ']', '{', '}', '\\', '(', ')']) {
-    const brief = join(dir, `brief${char}.md`);
-    writeFileSync(brief, 'brief');
-    assert.throws(() => runResponsibility(delivery, 'design', brief, () => { throw Error('invoked'); }), /unsafe.*path/i);
-  }
+  const never = () => { throw Error('must not invoke'); };
+  assert.throws(() => runResponsibility({ orchestrator: 'codex', roles: { design: { host: 'agy', model: 'm' } } }, 'design', '/brief.md', never), /host "agy".*removed/);
+  assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { devops: { host: 'agy', model: 'm' } } }, { agent: 'devops' }, 'R1'), /host "agy".*removed/);
+  assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { improver: [{ host: 'agy', model: 'm' }, { host: 'claude', model: 'opus' }] } }, { agent: 'improver' }, 'R1'), /host "agy".*removed/);
+  assert.throws(() => deliveryAssignment({ orchestrator: 'claude', executables: { agy: 'agy' }, roles: { devops: { host: 'claude', model: 'opus' } } }, { agent: 'devops' }, 'R1'), /delivery\.executables as host-to-executable/);
 });
 
 test('ranked custom responsibilities skip only an executable that failed to start', async () => {
@@ -1895,7 +1867,7 @@ test('ranked delivery reports choices and rejects unsupported handoffs', () => {
   const result = drive(repo.io, 3, configured, {});
   assert.deepEqual([result.host, result.model, result.alternatives], ['claude', 'sonnet', [choices[1]]]);
   assert.throws(() => deliveryAssignment({ orchestrator: 'codex', roles: { implementer: choices } }, { agent: 'implementer' }, 'R1'), /resume drive.*reorder/i);
-  assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { planner: [{host: 'agy', model: 'x'}, choices[1]] } }, { agent: 'planner' }, 'R1'), /unverified.*reorder/i);
+  assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { planner: [{host: 'agy', model: 'x'}, choices[1]] } }, { agent: 'planner' }, 'R1'), /host "agy".*removed/);
   assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { reviewer: [{host: 'agy', model: 'x'}, choices[1]] } }, { agent: 'reviewer' }, 'R1'), /advisory only/);
   assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { reviewer: [] } }, { agent: 'reviewer' }, 'R1'), /configure/i);
 });
@@ -1926,14 +1898,13 @@ test('the Reviewer runs Opus at R0, R1 and R2 without delivery configuration; im
   assert.deepEqual(['R0', 'R1', 'R2'].map(risk => modelForStep({ agent: 'implementer' }, risk)), ['sonnet', 'sonnet', 'opus']);
 });
 
-test('configuration refuses AGY as reviewer, implementer or fresh implementer and names the advisory roles it may take', () => {
+test('configuration refuses AGY as reviewer, implementer or fresh implementer, and the host is removed', () => {
   const choice = { host: 'agy', model: 'm' }; const other = { host: 'claude', model: 'opus' };
   for (const [role, step] of [['reviewer', { agent: 'reviewer' }], ['implementer', { agent: 'implementer' }], ['freshImplementer', { agent: 'implementer', fresh: true }]]) {
     for (const configured of [choice, [other, choice]]) {
-      assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { [role]: configured } }, step, 'R1'), error => error.message.includes(`delivery.roles.${role}`) && /advisory only/.test(error.message) && /devops risk second opinion, the improver or a custom responsibility/.test(error.message));
+      assert.throws(() => deliveryAssignment({ orchestrator: 'claude', roles: { [role]: configured } }, step, 'R1'), error => error.message.includes(`delivery.roles.${role}`) && /advisory only/.test(error.message) && /Antigravity host was removed/.test(error.message));
     }
   }
-  assert.deepEqual(deliveryAssignment({ orchestrator: 'claude', roles: { devops: choice } }, { agent: 'devops' }, 'R1'), { host: 'agy', model: 'm', effort: 'medium', session: 'native' });
   const refused = { ...lanes, delivery: { orchestrator: 'claude', roles: { reviewer: choice, implementer: other } } };
   assert.throws(() => drive(fakeRepo({ issues: { 3: issue({ assessment: assessed('R1') }) } }).io, 3, refused, {}), /advisory only/, 'drive stops before dispatching any role');
 });
