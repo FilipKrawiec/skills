@@ -86,7 +86,7 @@ jobs:
 
 ### 3. Set branch protection
 
-There are two modes, and `check-protection.sh` reports which one the repository is in. **Protected**: GitHub enforces the gate on the server. **Fallback**: the plan has no branch protection (a private repository on a free plan answers HTTP 403 "Upgrade to GitHub Pro or make this repository public"), so the loop enforces the gate itself. The fallback is not enforced server-side: anyone with write access, or a tool that ignores the hook, can still push or merge past it. Use protected mode when you can. Try the protected settings first; set these on the default branch (here `main`), with one required status check named `verify` that runs your Verify command in CI:
+One identity writes the code: whoever runs the loop, by default your own `gh` login, or optionally one bot account. The AI review is the fresh-context verify session the loop runs, not a GitHub approval, so GitHub gates only the required `verify` check. `check-protection.sh` reports which of two modes the repository is in. **Protected**: GitHub requires the `verify` check on the server. **Fallback**: the plan has no branch protection (a private repository on a free plan answers HTTP 403 "Upgrade to GitHub Pro or make this repository public"), so the committed `pre-push` hook is the gate. The fallback is not enforced server-side: anyone with write access, or a tool that ignores the hook, can still push past it. Use protected mode when you can. Try it first; set this on the default branch (here `main`), with one required status check named `verify` that runs your Verify command in CI:
 
 ```bash
 R=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
@@ -94,24 +94,20 @@ gh api -X PUT "repos/$R/branches/main/protection" --input - <<'JSON'
 {
   "required_status_checks": { "strict": true, "contexts": ["verify"] },
   "enforce_admins": false,
-  "required_pull_request_reviews": {
-    "required_approving_review_count": 1,
-    "dismiss_stale_reviews": true,
-    "require_last_push_approval": true
-  },
+  "required_pull_request_reviews": null,
   "restrictions": null
 }
 JSON
 ```
 
-In the web UI this is Settings, Branches, Add rule (or Rules, Rulesets): require a pull request with 1 approval, dismiss stale approvals, require approval of the most recent push, and require the status check `verify`. If the call answers HTTP 403, skip it; the repository is in fallback mode. Either way, install the `pre-push` hook, which refuses pushes to the default branch and force-pushes (in fallback mode it is part of the gate), then verify:
+In the web UI this is Settings, Branches, Add rule (or Rules, Rulesets): require the status check `verify`. If the call answers HTTP 403, skip it; the repository is in fallback mode. Either way, install the `pre-push` hook, which refuses pushes to the default branch and force-pushes (in fallback mode it is the gate), then verify:
 
 ```bash
 git config core.hooksPath "$LIB/plugins/common/workflow/loop"
 bash "$LIB/plugins/common/workflow/loop/check-protection.sh" "$R"
 ```
 
-The first line is `protected` or `fallback`. In protected mode it then prints `ok` or `MISSING` for four settings (approval required, stale approvals dismissed, latest push approved, required check) and exits 1 if any is missing; in fallback mode it exits 0. Set `VERIFY_CHECK=<name>` if your check is not called `verify`.
+The first line is `protected` or `fallback`; it exits 0 in both modes. Set `VERIFY_CHECK=<name>` if your check is not called `verify`.
 
 ### 4. Run the loop
 
@@ -134,17 +130,7 @@ export REVIEWER_ARGS_OPUS='--model opus --effort medium --max-budget-usd 6'   # 
 just loop <epic-number>
 ```
 
-With `AGENT_CMD='codex exec'` set the three `*_ARGS` variables to that tool's own flags, or to `''`. Keep the `import` line uncommitted if you cannot push to the default branch (the hook refuses it); the loop runs from your checkout. The loop takes each open slice in blocked-by order through an implementer session and a fresh reviewer session, pushes a `loop/<n>` branch, opens the PR, waits for the required check, and marks the PR ready once the reviewer approves. Failing that after one fix round, it labels the PR `lane:owner` and stops. In protected mode it stops there and you merge; with one account, as the repository admin: `gh pr merge <pr> --squash --admin`. In fallback mode it then merges with `gh pr merge --squash --match-head-commit <reviewed head>`, only after a reviewer approval on that exact head and green required checks; otherwise it refuses and labels the PR. In a public repository the loop picks only issues written by the repository owner or by a login in `TRUSTED_AUTHORS` (space separated), or carrying an `owner:approved` label added by one of them (voided when anyone else edits the issue body afterwards), and ignores reviewer verdicts from other accounts. Other issues are reported as `skipped`. `just loop <epic> <pr>` is a dry run that prints the reviewer arguments for that PR. In protected mode, ask your agent to use the `ship` skill on a ready PR: it merges it, closes the issue and updates the board.
-
-## Reviewer bot (optional)
-
-A separate GitHub account that only reviews gives the strongest guarantee: GitHub refuses an approval from a PR's author or last pusher, so the bot's approval is independent.
-
-- With the bot: add it as a collaborator, list it as the only owner in `.github/CODEOWNERS` (`* @<reviewer-login>`), add `"require_code_owner_reviews": true` to `required_pull_request_reviews` in step 3, and run the loop with `REVIEWER_TOKEN=<the bot's token> REVIEWER_USER=<reviewer-login>`. Check with `REVIEWER_LOGIN=<reviewer-login> bash "$LIB/plugins/common/workflow/loop/check-protection.sh" "$R"`, which then also requires code-owner review and the bot in CODEOWNERS.
-- Protected mode needs the Reviewer identity to be a different account from the PR author and the repository owner. With one account GitHub refuses the self-approval, so a ready PR stays blocked (`gh pr merge` answers "the base branch policy prohibits the merge") and only an admin merge (`--admin`, which bypasses protection) lands it: that is a bypass, not an enforced gate. A required review-check status does not change this, because the required approving review remains. With one account and no bypass, use fallback mode (step 3).
-- Without a second account: leave `REVIEWER_TOKEN`, `REVIEWER_USER` and `REVIEWER_LOGIN` unset. The reviewer session runs as your own `gh` login and posts its verdict as a PR comment; you are the required approving review, and the step 3 settings (no code-owner rule) pass `check-protection.sh`. Make the review visible to protection with either of these, each also a required status check next to `verify`:
-  - the Claude GitHub Action: run `/install-github-app` in Claude Code, which adds a workflow that reviews each PR with the repository's `ANTHROPIC_API_KEY` secret; require its check by name;
-  - a required review-check workflow: a job named `review-check` on `issue_comment` and `pull_request` that fails until a PR comment starting `<!-- loop:verdict head=<head sha> approved -->` exists for the current head; require `review-check`.
+With `AGENT_CMD='codex exec'` set the three `*_ARGS` variables to that tool's own flags, or to `''`. Keep the `import` line uncommitted if you cannot push to the default branch (the hook refuses it); the loop runs from your checkout. The loop takes each open slice in blocked-by order through an implementer session and a fresh reviewer session, pushes a `loop/<n>` branch, opens the PR, waits for the required check, and marks the PR ready once the reviewer approves. Failing that after one fix round, it labels the PR `lane:owner` and stops. The loop never merges, in either mode: you merge a ready PR in the GitHub app, or ask your agent to use the `ship` skill on it, which merges it, closes the issue and updates the board. In a public repository the loop picks only issues written by the repository owner or by a login in `TRUSTED_AUTHORS` (space separated), or carrying an `owner:approved` label added by one of them (voided when anyone else edits the issue body afterwards), and ignores reviewer verdicts from other accounts. Other issues are reported as `skipped`. `just loop <epic> <pr>` is a dry run that prints the reviewer arguments for that PR.
 
 ## Optional editor hook
 

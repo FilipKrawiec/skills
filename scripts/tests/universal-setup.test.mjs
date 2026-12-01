@@ -35,7 +35,7 @@ test('the README setup section has the four steps in order', () => {
   const at = ['1. Install the plugin', '2. Add an `AGENTS.md`', '3. Set branch protection', '4. Run the loop'].map(h => readme.indexOf(`### ${h}`));
   assert.ok(at.every(i => i >= 0), `missing step heading: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at);
-  const steps = [section(readme, '### 1.', '### 2.'), section(readme, '### 2.', '### 3.'), section(readme, '### 3.', '### 4.'), section(readme, '### 4.', '## Reviewer')];
+  const steps = [section(readme, '### 1.', '### 2.'), section(readme, '### 2.', '### 3.'), section(readme, '### 3.', '### 4.'), section(readme, '### 4.', '## Optional editor hook')];
   assert.match(steps[0], /\/plugin marketplace add/);
   assert.match(steps[0], /\/plugin install filipkrawiec-workflow@filipkrawiec/);
   assert.match(steps[0], /\/plugin install filipkrawiec-core@filipkrawiec/);
@@ -49,18 +49,14 @@ test('the README setup section has the four steps in order', () => {
   assert.match(steps[3], /`ship` skill/);
 });
 
-test('the README documents the optional Reviewer bot and the fallback without a second account', () => {
-  const s = section(readme, '## Reviewer', '## Optional editor hook');
-  assert.match(s, /optional/i);
-  assert.match(s, /REVIEWER_LOGIN/);
-  assert.match(s, /Claude GitHub Action/);
-  assert.match(s, /required review-check workflow/i);
-});
-
-test('the README states that protected mode merges only with a Reviewer account that is not the author, and that --admin is a bypass', () => {
-  const s = section(readme, '## Reviewer', '## Optional editor hook');
-  assert.match(s, /different account from the PR author and the repository owner/);
-  assert.match(s, /bypass, not an enforced gate/);
+test('the README has no Reviewer-account section, REVIEWER_ variable or admin-merge instruction, and says the owner merges through ship', () => {
+  assert.doesNotMatch(readme, /REVIEWER_(TOKEN|USER|LOGIN)/);
+  assert.doesNotMatch(readme, /--admin/);
+  assert.doesNotMatch(readme, /^## Reviewer/m);
+  const s = section(readme, '### 3.', '### 4.');
+  assert.match(s, /one required `verify` check|required status check named `verify`/);
+  assert.doesNotMatch(s, /required_approving_review_count|code-owner/i);
+  assert.match(section(readme, '### 4.', '## Optional editor hook'), /never merges, in either mode[^]*`ship` skill/);
 });
 
 test('the README documents an optional editor hook that runs the AGENTS.md fix command and names no formatter', () => {
@@ -71,11 +67,11 @@ test('the README documents an optional editor hook that runs the AGENTS.md fix c
 });
 
 test('the README documents an agent-runnable install, both protection modes, who merges, and the public-repository trust rule', () => {
-  const steps = [section(readme, '### 1.', '### 2.'), section(readme, '### 3.', '### 4.'), section(readme, '### 4.', '## Reviewer')];
+  const steps = [section(readme, '### 1.', '### 2.'), section(readme, '### 3.', '### 4.'), section(readme, '### 4.', '## Optional editor hook')];
   assert.match(steps[0], /^claude plugin install filipkrawiec-workflow@filipkrawiec$/m);
   assert.match(steps[1], /`protected` or `fallback`/);
   assert.match(steps[1], /not enforced server-side/);
-  assert.match(steps[2], /gh pr merge/);
+  assert.match(steps[2], /never merges/);
   assert.match(steps[2], /TRUSTED_AUTHORS/);
   assert.match(steps[2], /owner:approved/);
 });
