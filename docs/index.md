@@ -5,6 +5,7 @@ This directory contains concepts, architectural decisions, and durable project r
 ## Sections
 
 - [`CONCEPTS.md`](CONCEPTS.md) for core architecture, concepts, plugins, and issue-lane delivery
+- [`measurement.md`](measurement.md) for the `gh` and `jq` delivery measurement queries and baselines
 - `adr/` for architectural and repository-structure decisions
 - `records/` for dated notes, research summaries, and follow-up records
 
