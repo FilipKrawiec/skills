@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { waitCommand } from '../../plugins/common/workflow/scripts/lib/state.mjs';
 import { fixture, nativeRemote, run } from './support/workflow-cli-fixture.mjs';
 import {
-  acquireRunLock, driveSessionId, assessmentComment, checkCommand, chooseSlot, checkSlots, decideEpic, decideIssue, dependencyOrder, drive, driveNext, fileBaseRed, nextTargets, trustedLogins, ownerApproved, holdBaseUpdates, latestAssessment,
+  acquireRunLock, issueTreeRoot, driveSessionId, assessmentComment, checkCommand, chooseSlot, checkSlots, decideEpic, decideIssue, dependencyOrder, drive, driveNext, fileBaseRed, nextTargets, trustedLogins, ownerApproved, holdBaseUpdates, latestAssessment,
   designState, designNoteMarker, baseWorkflowVersion, staleCliStep, driveCommand, liveRuns, mergeCommitMessage, maxRuns, mergeBaseIntoHead, isManifestPath, waitSlotCommand, githubIo, findOverlaps, consolidationReport, distinctMarker, modelFor, modelForStep, sessionFor, driveSession, driveSessionCommand, deliveryAssignment, nextTarget, parseHandBack, localEvidencePaths, evidenceCriteria, updatePrBody, pickSlice, plannerBrief, implementerBrief, reviewerBrief, reviewerCommand, waitCommandFor,
 } from '../../plugins/common/workflow/scripts/lib/drive.mjs';
 import { baselineRefs, createdIssueNumber, isBaselinePath, retagBaseline, baselineFollowUp } from '../../plugins/common/workflow/scripts/lib/baselines.mjs';
@@ -3151,4 +3151,12 @@ test('a detached issue worktree blocks the step instead of starting again', () =
   assert.equal(step.do, undefined);
   assert.match(step.blocked.reason, /\/repo\/\.worktrees\/3-add-a-thing/);
   assert.match(step.blocked.reason, new RegExp(head));
+});
+
+test('issueTreeRoot puts the issue worktree under the session worktree, never inside another issue worktree', () => {
+  const main = '/repo';
+  assert.equal(issueTreeRoot('/repo/.claude/worktrees/s1', main), '/repo/.claude/worktrees/s1');
+  assert.equal(issueTreeRoot('/repo', main), '/repo');
+  assert.equal(issueTreeRoot('/repo/.worktrees/12-fix', main), '/repo');
+  assert.equal(issueTreeRoot('', main), '/repo');
 });

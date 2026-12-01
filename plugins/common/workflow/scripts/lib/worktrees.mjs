@@ -15,6 +15,7 @@ export function worktreeVerdict(tree, { now, idleDays }) {
   if (tree.current) return { action: 'keep', why: 'this checkout' };
   if (tree.busy) return { action: 'keep', why: 'a process works in it' };
   if (tree.live) return { action: 'keep', why: 'a live session holds it' };
+  if (tree.hosts) return { action: 'keep', why: 'it holds another worktree' };
   if (tree.pr === 'OPEN') return { action: 'keep', why: 'its PR is open' };
   const settled = now - tree.touched >= graceMs;
   if (settled && (tree.pr === 'MERGED' || tree.pr === 'CLOSED')) return { action: 'remove', why: `its PR is ${tree.pr.toLowerCase()}`, deleteBranch: true };
@@ -88,7 +89,7 @@ function liveSession(tree) {
 }
 
 // Reads what the verdict needs; a fact that cannot be read keeps the tree.
-export function worktreeFacts(tree, { root, current, baseRef, prs, busy }) {
+export function worktreeFacts(tree, { root, current, baseRef, prs, busy, others = [] }) {
   const treePath = real(tree.path);
   const status = gitIn(tree.path, ['status', '--porcelain', '--untracked-files=all']);
   const unpushed = gitIn(tree.path, ['log', '--oneline', 'HEAD', '--not', '--remotes']);
@@ -98,6 +99,7 @@ export function worktreeFacts(tree, { root, current, baseRef, prs, busy }) {
     main: treePath === real(root),
     current: treePath === real(current),
     live: liveSession(tree),
+    hosts: others.some(path => real(path).startsWith(`${treePath}/`)),
     busy: busy === null || status.status !== 0 || busy.map(real).some(path => path === treePath || path.startsWith(`${treePath}/`)),
     pr: tree.branch ? prs.get(tree.branch) ?? null : null,
     dirty: status.stdout.trim() !== '',
@@ -175,7 +177,7 @@ export function tidyWorktrees({ dryRun = false, idleDays = 2, settledOnly = fals
       gone.push(tree.path);
       continue;
     }
-    const facts = worktreeFacts(tree, { root, current, baseRef, prs: prs ?? new Map(), busy });
+    const facts = worktreeFacts(tree, { root, current, baseRef, prs: prs ?? new Map(), busy, others: trees.map(other => other.path) });
     let verdict = worktreeVerdict(facts, { now, idleDays });
     if (!prs && verdict.action === 'remove' && verdict.why !== 'its head is in the base') verdict = { action: 'keep', why: 'PR states unavailable' };
     if (settledOnly && verdict.action === 'remove' && !settledReason.test(verdict.why)) verdict = { action: 'keep', why: 'not settled' };

@@ -320,3 +320,10 @@ test('the disk floor is 50 GB and its line names the free space', () => {
   assert.equal(diskFloorBytes, 50 * 1024 ** 3);
   assert.equal(diskFloorLine(32.5 * 1024 ** 3), 'drive: 32.5 GB free is under the 50 GB floor; no new worktree starts until space frees');
 });
+
+test('worktree tidy keeps a tree that holds another worktree, even with an ended PR', () => {
+  assert.deepEqual(verdict({ hosts: true, pr: 'MERGED', touched: aged }), { action: 'keep', why: 'it holds another worktree' });
+  const facts = worktreeFacts({ path: process.cwd(), branch: null }, { root: '/nonexistent', current: '/x', baseRef: null, prs: new Map(), busy: [], others: [join(process.cwd(), '.worktrees', '9-a'), process.cwd() + '0'] });
+  assert.equal(facts.hosts, true);
+  assert.equal(worktreeFacts({ path: process.cwd(), branch: null }, { root: '/nonexistent', current: '/x', baseRef: null, prs: new Map(), busy: [], others: [process.cwd() + '0'] }).hosts, false);
+});
