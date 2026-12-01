@@ -1,18 +1,18 @@
 ---
 name: ship
-description: Use when a Reviewer-approved PR needs merging, deploying and finalizing: closing its issues and the epic, and updating the board.
+description: Use when the owner has merged a ready PR, to confirm its deploy, close its issues and the epic, and update the board.
 allowed-tools: Read Bash(gh:*,git:*,node:*,just:*)
 ---
 
 # Ship
 
-## 1. Merge
+## 1. Merged
 
-Merge only an approved PR at the reviewed head with every required check green; a skipped gate is not a pass. Never bypass protections. Report a red base with its culprit.
+The owner's merge in the GitHub app is the Ship gate. Never merge or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. Report a red base with its culprit.
 
 ## 2. Deploy
 
-Use the project's delivery controls; invent no pipeline. Deliver the exact merged artifact through the configured mechanism and observe it: a merge or green CI is not a deployment. Production needs the owner's exact approval of that artifact and configuration.
+Use the project's delivery controls; invent no pipeline. Observe the merged artifact deployed: green CI is not a deployment. Production needs the owner's exact approval of that artifact.
 
 ## 3. Finalize
 
@@ -26,4 +26,4 @@ Missing evidence stays pending.
 
 ## Output
 
-At most 5 lines: **Summary:** merged, deployed and closed, with links. **Decision:** next action and actor, or "Nothing needed."
+At most 5 lines: **Summary:** merge confirmed, deployed and closed, with links. **Decision:** next action and actor, or "Nothing needed."

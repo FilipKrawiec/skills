@@ -38,7 +38,7 @@ else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
 else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
-else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) || (a.includes('--required') && s.plan403) ? [] : s.requiredChecks.map(name => ({ name }))); } else process.exit(s.checksFail ? 1 : 0); }
+else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) || (a.includes('--required') && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass') }))); } else process.exit(s.checksFail ? 1 : 0); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
 else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
@@ -62,6 +62,8 @@ findings" ;;
     printf '%s' "$prompt" > "$AGENT_LOG.implementer-prompt"
     echo "implementer issue=$issue args=$*" >> "$AGENT_LOG"
     [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
+    [ -n "$FAKE_ONCE" ] && [ -e "$AGENT_LOG.once" ] && { echo "cost: 0.25"; exit 0; }
+    touch "$AGENT_LOG.once"
     [ -n "$FAKE_NO_COMMIT" ] || [ "$issue" = "$FAKE_NO_COMMIT_ISSUE" ] || { echo "$issue" > "slice-$issue-$(date +%s)-$$.txt"; git add .; git -c user.name=t -c user.email=t@example.com commit -qm "work on $issue"; } ;;
 esac
 echo "cost: 0.25"
@@ -188,8 +190,38 @@ test('with no source of required checks the loop fails closed: it waits for the 
   const none = scratch(t, { noProtection: true });
   assert.notEqual(none.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
   assert.deepEqual([none.gh().prs[0].ready, none.gh().prs[0].labels], [false, ['lane:owner']]);
-  const own = scratch(t, { noProtection: true, requiredChecks: ['ci'], appearAfter: 1 });
-  assert.equal(own.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0, 'the PR\'s own check registers and passes');
+  const own = scratch(t, { noProtection: true, requiredChecks: ['verify'], appearAfter: 1 });
+  assert.equal(own.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0, 'the verify check registers and passes');
+  const other = scratch(t, { noProtection: true, requiredChecks: ['ci'] });
+  assert.notEqual(other.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0, 'a check that is not the verify check does not stand in for it');
+});
+
+test('with no required check known the loop waits on the verify check alone: a failing other check does not fail the round', t => {
+  const { run, gh } = scratch(t, { noProtection: true, requiredChecks: ['web', 'verify'], buckets: { web: 'fail' } });
+  assert.equal(run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0);
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  const red = scratch(t, { noProtection: true, requiredChecks: ['web', 'verify'], buckets: { verify: 'fail' } });
+  assert.notEqual(red.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0, 'a failing verify check still fails it');
+});
+
+test('a fix round that makes no new commit stops at once without judging the same head again', t => {
+  const { run, gh, log } = scratch(t);
+  const r = run(['100'], { FAKE_VERDICT: 'changes', FAKE_ONCE: '1' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stopped on #201: no fix commit/);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'reviewer', 'implementer']);
+  assert.deepEqual(gh().prs[0].labels, ['lane:owner']);
+});
+
+test('rerunning the loop resumes a slice: its worktree, branch and PR are reused', t => {
+  const { run, gh, work } = scratch(t);
+  assert.notEqual(run(['100'], { FAKE_VERDICT: 'changes' }).status, 0);
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => [p.number, p.ready]), [[301, true], [302, true]], 'slice 201 kept PR 301');
+  rmSync(join(work, '.worktrees', 'loop-201'), { recursive: true, force: true });
+  git(work, 'worktree', 'prune');
+  assert.equal(run().status, 0, 'a branch with no worktree is checked out again');
 });
 
 test('the composed prompts state the loop contract over the drive steps they wrap', t => {
@@ -250,7 +282,7 @@ test('in a public repository a verdict comment from an untrusted author is dropp
 });
 
 test('fallback mode (plan without branch protection) never merges either: the PR is marked ready and left for the owner', t => {
-  const { run, gh } = scratch(t, { plan403: true, requiredChecks: ['ci'] }); // the plan's 403 body on stdout is not a required check name
+  const { run, gh } = scratch(t, { plan403: true, requiredChecks: ['verify'] }); // the plan's 403 body on stdout is not a required check name
   const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(gh().merges, undefined, 'no gh pr merge runs');
