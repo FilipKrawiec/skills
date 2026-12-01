@@ -23,6 +23,6 @@ A fresh session reviews the head, never its committer, in one pass:
 3. Check fit against the repository's rules, citing `file:line`.
 4. Report blocking defects only. Tag each verified finding Blocker, Important or Nit. Only Blocker and Important block; Nits never do.
 
-Assess risk from the failure and its recovery ([risk.md](references/risk.md)). Review R0 and R1 on Sonnet at medium effort; R2 and gated paths (auth, payments, data migrations, release) on Opus at medium effort. Look for slow patterns in UI and loops ([hot-paths.md](references/hot-paths.md)).
+Assess risk by failure and recovery (the `review` skill's `references/risk.md`). Review R0 and R1 on Sonnet at medium effort; R2 and gated paths (auth, payments, data migrations, release) on Opus at medium effort. Look for slow patterns in UI and loops (its `references/hot-paths.md`).
 
 Fix blocking findings once, then re-check only the delta. The build ends when the Reviewer approves: the session marks the PR ready for the owner, never auto-merge.
