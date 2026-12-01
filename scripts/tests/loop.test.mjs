@@ -17,24 +17,31 @@ const a = process.argv.slice(2); const flag = n => { const i = a.indexOf(n); ret
 const pos = a.filter((x, i) => !x.startsWith('-') && !(i > 0 && a[i - 1].startsWith('--') && !['--draft','--paginate','--name-only','--watch','--required'].includes(a[i - 1])));
 const save = () => fs.writeFileSync(file, JSON.stringify(s));
 const out = json => { const jq = flag('--jq'); if (!jq) return console.log(JSON.stringify(json)); const r = spawnSync('jq', ['-r', jq], { input: JSON.stringify(json), encoding: 'utf8' }); process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.status); };
-const login = process.env.GH_TOKEN ? 'rev-bot' : 'solo';
+const login = process.env.GH_LOGIN || (process.env.GH_TOKEN ? 'rev-bot' : 'solo');
 const pr = n => s.prs.find(p => p.number === Number(n));
 const [c1, c2] = pos;
-if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' } });
+if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE' });
 else if (c1 === 'label') {}
 else if (c1 === 'api' && pos[1] === 'user') out({ login });
+else if (c1 === 'api' && pos[1] === 'graphql') { // like gh: {owner}/{repo} are replaced in the endpoint and -F values, never inside a -f query string
+  if (a.some(x => x.startsWith('query=') && /\\{(owner|repo)\\}/.test(x))) { console.log('{"data":{"repository":null},"errors":[{"type":"NOT_FOUND"}]}'); process.exit(1); }
+  out({ data: { repository: { issue: { userContentEdits: { nodes: (s.edits || {})[a.find(x => /^n=\\d+$/.test(x)).slice(2)] || [] } } } } }); }
+else if (c1 === 'api' && pos[1].endsWith('/timeline')) out((s.timeline || {})[pos[1].split('/')[4]] || []);
+else if (c1 === 'api' && pos[1].endsWith('/protection')) { if (s.plan403) console.error('Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)'); process.exit(1); }
+else if (c1 === 'api' && pos[1].includes('/contents/')) process.exit(1);
 else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) out(s.subIssues.map(n => s.issues[n]));
 else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1].split('/')[4]] || []).map(n => s.issues[n]));
-else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
+else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'issue') out(s.issues[pos[2]]);
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
 else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
-else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) ? [] : s.requiredChecks.map(name => ({ name }))); } else process.exit(s.checksFail ? 1 : 0); }
+else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) || (a.includes('--required') && s.plan403) ? [] : s.requiredChecks.map(name => ({ name }))); } else process.exit(s.checksFail ? 1 : 0); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
 else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
+else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
 else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; save(); }
 else { s.unexpected = (s.unexpected || []).concat([a.join(' ')]); save(); process.exit(1); }
 `;
@@ -99,7 +106,8 @@ test('two dependent slices are delivered in order, each PR is ready, nothing mer
   assert.deepEqual(log().map(l => l.split(' ').slice(0, 2).join(' ')), ['implementer issue=201', 'reviewer pr=301', 'implementer issue=202', 'reviewer pr=302']);
   const { prs, unexpected } = gh();
   assert.deepEqual(prs.map(p => p.ready), [true, true]);
-  assert.equal(unexpected, undefined, 'the loop calls nothing beyond the gh calls the fake models, so it never merges');
+  assert.equal(unexpected, undefined, 'the loop calls nothing beyond the gh calls the fake models');
+  assert.equal(gh().merges, undefined, 'with server-side protection (or none readable) the loop never merges');
   for (const p of prs) {
     assert.equal(p.comments.filter(c => c.body.startsWith('cost: 0.25')).length, 2, 'one cost comment per session');
     assert.match(p.comments.find(c => c.body.startsWith('loop run log')).body, /ready for the owner/);
@@ -219,11 +227,55 @@ test('a reviewer identity is optional: with REVIEWER_TOKEN only that account app
   assert.equal(refused.gh().prs[0].ready, false);
 });
 
+const PUB_STATE = { visibility: 'PUBLIC', blockedBy: {}, subIssues: [201, 202, 203, 204, 205], issues: Object.fromEntries([[100, 'o'], [201, 'o'], [202, 'mallory'], [203, 'mallory'], [204, 'mallory'], [205, 'ann']].map(([n, u]) => [n, { number: n, title: `t${n}`, body: `Do ${n}`, state: 'open', user: { login: u } }])),
+  timeline: { 203: [{ event: 'labeled', label: { name: 'owner:approved' }, actor: { login: 'o' }, created_at: '2026-01-02' }], 204: [{ event: 'labeled', label: { name: 'owner:approved' }, actor: { login: 'o' }, created_at: '2026-01-02' }], 202: [{ event: 'labeled', label: { name: 'owner:approved' }, actor: { login: 'mallory' }, created_at: '2026-01-02' }] },
+  edits: { 203: [{ editor: { login: 'o' }, createdAt: '2026-01-03' }], 204: [{ editor: { login: 'mallory' }, createdAt: '2026-01-03' }] } };
+
+test('in a public repository only owner, trusted-author and owner-approved issues are picked, and a later outsider edit voids the approval', t => {
+  const { run, log } = scratch(t, PUB_STATE);
+  const r = run(['100'], { GH_LOGIN: 'o', TRUSTED_AUTHORS: 'ann' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(log().filter(l => l.startsWith('implementer')).map(l => l.split(' ')[1]), ['issue=201', 'issue=203', 'issue=205']);
+  assert.match(r.stdout, /skipped #202: untrusted author/);
+  assert.match(r.stdout, /skipped #204: untrusted author/);
+});
+
+test('in a private repository the author of an issue does not matter', t => {
+  const { run, log } = scratch(t, { ...PUB_STATE, visibility: 'PRIVATE' });
+  assert.equal(run(['100'], { GH_LOGIN: 'o' }).status, 0);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 5);
+});
+
+test('in a public repository a verdict comment from an untrusted author is dropped, so the PR is not approved', t => {
+  const { run, gh } = scratch(t, { ...PUB_STATE, subIssues: [201] });
+  assert.notEqual(run(['100'], { GH_LOGIN: 'mallory' }).status, 0);
+  assert.equal(gh().prs[0].ready, false);
+  assert.equal(gh().merges, undefined);
+});
+
+test('fallback mode (plan without branch protection): merge only through gh pr merge, at the exact head, after approval and green checks', t => {
+  const { run, gh } = scratch(t, { plan403: true, requiredChecks: ['ci'] }); // the plan's 403 body on stdout is not a required check name
+  const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(gh().merges, r.stdout + JSON.stringify(gh().unexpected));
+  assert.equal(gh().merges.length, 2);
+  assert.ok(gh().merges.every(m => /^[0-9a-f]{40}$/.test(m.head)), 'the merge is pinned to the reviewed head');
+  assert.match(r.stdout, /merged #301 at [0-9a-f]{8} \(fallback mode\)/);
+});
+
+test('fallback mode refuses to merge without an approval on the head or with a failing required check', t => {
+  const changes = scratch(t, { plan403: true });
+  assert.notEqual(changes.run(['100'], { FAKE_VERDICT: 'changes' }).status, 0);
+  assert.equal(changes.gh().merges, undefined);
+  const red = scratch(t, { plan403: true, requiredChecks: ['verify'], checksFail: true });
+  assert.notEqual(red.run(['100'], { REQUIRED_CHECKS: '' }).status, 0);
+  assert.equal(red.gh().merges, undefined);
+});
+
 test('the loop and hook carry their line budgets and name no person, account or path of the author', () => {
   const lines = f => readFileSync(f, 'utf8').split('\n').length - 1;
-  assert.ok(lines(recipe) <= 90, `loop.just has ${lines(recipe)} lines`);
-  assert.ok(lines(hook) <= 25, `pre-push has ${lines(hook)} lines`);
-  for (const f of [recipe, hook]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--auto|merge --/i, f);
+  assert.ok(lines(recipe) + lines(hook) + lines(join(loopDir, 'check-protection.sh')) <= 150, 'loop, hook and check total 150 lines');
+  for (const f of [recipe, hook]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--auto|--admin/i, f);
 });
 
 test('the pre-push hook refuses a push to the default branch and a force-push, and allows a feature branch', t => {
