@@ -1,6 +1,6 @@
 ---
 name: ship
-description: Use when the owner has merged a ready PR, to confirm its deploy, close its issues and the epic, and update the board.
+description: Use when a ready PR has merged (by auto-merge or the owner), to confirm its deploy, close its issues and the epic, and update the board.
 allowed-tools: Read Bash(gh:*,git:*,node:*,just:*)
 ---
 
@@ -8,7 +8,7 @@ allowed-tools: Read Bash(gh:*,git:*,node:*,just:*)
 
 ## 1. Merged
 
-The owner's merge in the GitHub app is the Ship gate. Never merge or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. Report a red base with its culprit.
+GitHub's auto-merge, once `verify` passes, or the owner's merge of a `lane:owner` PR is the merge. Never merge a PR yourself, merge with `--admin` or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. Report a red base with its culprit.
 
 ## 2. Deploy
 

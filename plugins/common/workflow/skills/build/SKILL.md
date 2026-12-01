@@ -1,6 +1,6 @@
 ---
 name: build
-description: Use when building an issue: plan it, implement it test-first, then verify it as a fresh reviewer before the PR is ready for the owner.
+description: Use when building an issue: plan it, implement it test-first, then verify it as a fresh reviewer before the PR is ready and set to auto-merge.
 allowed-tools: Skill Read Edit Write Bash(gh:*,git:*,just:*,node:*)
 ---
 
@@ -25,4 +25,4 @@ A fresh session reviews the head, never its committer, in one pass:
 
 Assess risk by failure and recovery: R0 is trivially reverted, R1 is recoverable with a revert, R2 loses data, money or access, or cannot be undone. Review R0 and R1 on Sonnet at medium effort; R2 and gated paths (auth, payments, data migrations, release) on Opus at medium effort. Look for slow patterns in UI and loops: work repeated per item or per render, queries inside loops, unbounded lists.
 
-Fix blocking findings once, then re-check only the delta. The build ends when the Reviewer approves: the session marks the PR ready for the owner, never auto-merge.
+Fix blocking findings once, then re-check only the delta. The build ends when the Reviewer approves: the session marks the PR ready and enables squash auto-merge pinned to the approved head (`gh pr merge <pr> --auto --squash --match-head-commit <sha>`), so GitHub merges it once `verify` passes. A slice labelled `lane:owner` stays ready for the owner's merge. Never merge with `--admin` or bypass protections.

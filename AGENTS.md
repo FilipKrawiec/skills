@@ -18,7 +18,7 @@ build_tools:
 
 ## Workflow
 
-Define, Spec, Build, Ship, Improve. Define is the owner's: the outcome or epic. `spec`, `build`, `ship` and `improve` cover the rest, with `architecture` and `tdd` as their rules. The `just` loop (`just loop <epic>`) runs Build for each open slice. The AI review is Build's verify step, a fresh session on the PR head. The loop ends at a PR marked ready for the owner; nothing auto-merges. The owner merges through `ship` or in the GitHub app.
+Define, Spec, Build, Ship, Improve. Define is the owner's: the outcome or epic. `spec`, `build`, `ship` and `improve` cover the rest, with `architecture` and `tdd` as their rules. The `just` loop (`just loop <epic>`) runs Build for each open slice. The AI review is Build's verify step, a fresh session on the PR head. Once the review approves, the loop marks the PR ready and enables squash auto-merge, so GitHub merges it when `verify` passes; `ship` then confirms the deploy and closes the issues. A slice labelled `lane:owner` waits for the owner's merge. Production release and credential changes stay owner gates.
 
 ## Verification
 

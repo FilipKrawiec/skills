@@ -1,5 +1,6 @@
 # Thin delivery loop: `just loop <epic>` takes each open slice of an epic, in blocked-by order, through an implementer
-# session and a fresh reviewer session ($AGENT_CMD reads the prompt on stdin) to a PR marked ready for the owner. It never merges.
+# session and a fresh reviewer session ($AGENT_CMD reads the prompt on stdin) to a PR marked ready, then enables squash auto-merge on it:
+# GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL on the slice, leaves the PR ready for the owner to merge.
 # VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
 # `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
@@ -13,6 +14,7 @@ export CAP_SECS := env('CAP_SECS', '3600')
 export GATED_PATHS_FILE := env('GATED_PATHS_FILE', '.agents/gated-paths')
 export OWNER_LABEL := env('OWNER_LABEL', 'lane:owner')
 export TRUSTED_AUTHORS := env('TRUSTED_AUTHORS', '')
+export AUTO_MERGE := env('AUTO_MERGE', '1')
 
 loop epic dry='':
     #!/usr/bin/env bash
@@ -56,6 +58,10 @@ loop epic dry='':
           case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 1; fi
       for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
       gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
+    merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
+      if [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; then say "PR #$PR waits for the owner to merge"
+      elif gh pr merge "$PR" --auto --squash --match-head-commit "$1" >/dev/null; then say "auto-merge enabled on PR #$PR at ${1:0:8}"
+      else say "auto-merge refused on PR #$PR; it waits for the owner"; fi; }
     slices=''; DONE=(); for s in $(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|"\(.number):\(.user.login)"'); do
       [ "$PUB" = true ] && ! trusted "${s#*:}" && ! owner_approved "${s%%:*}" && { echo "skipped #${s%%:*}: untrusted author (public repository)"; continue; }; slices+=" ${s%%:*}"; done
     while :; do n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
@@ -75,7 +81,7 @@ loop epic dry='':
         post; checks && say "round $round: required check passed on ${head:0:8}" || { say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1; }
         if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
           args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post
-          approved "$head" && checks && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready for the owner"; DONE[$n]=1; break; }
+          approved "$head" && checks && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; merge_pr "$head"; DONE[$n]=1; break; }
           fb="$iss"$'\n\n'"Fix the Blocker and Important findings:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done

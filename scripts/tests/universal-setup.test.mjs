@@ -42,7 +42,7 @@ test('the README setup section has the four steps in order', () => {
   assert.match(steps[3], /`ship` skill/);
 });
 
-test('the README has no Reviewer-account section, REVIEWER_ variable or admin-merge instruction, keeps the pull request rule with no approval, and says the owner merges through ship', () => {
+test('the README has no Reviewer-account section, REVIEWER_ variable or admin-merge instruction, keeps the pull request rule with no approval, and says GitHub auto-merges, with ship after it', () => {
   assert.doesNotMatch(readme, /REVIEWER_(TOKEN|USER|LOGIN)/);
   assert.doesNotMatch(readme, /--admin/);
   assert.doesNotMatch(readme, /^## Reviewer/m);
@@ -51,7 +51,7 @@ test('the README has no Reviewer-account section, REVIEWER_ variable or admin-me
   assert.match(s, /"required_approving_review_count": 0 \}/); // a pull request is required, with no approval
   assert.doesNotMatch(s, /"required_approving_review_count": [1-9]|"required_pull_request_reviews": null/);
   assert.match(s, /Do not delete the pull request rule/);
-  assert.match(section(readme, '### 4.', '## Optional editor hook'), /never merges, in either mode[^]*`ship` skill/);
+  assert.match(section(readme, '### 4.', '## Optional editor hook'), /never merges directly or bypasses protection, in either mode: GitHub merges through auto-merge[^]*`lane:owner`[^]*`ship` skill/);
 });
 
 test('the README documents an optional editor hook that runs the AGENTS.md fix command and names no formatter', () => {
