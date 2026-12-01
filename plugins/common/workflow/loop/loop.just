@@ -27,7 +27,8 @@ loop epic dry='':
     MODE=$(bash '{{source_directory()}}/check-protection.sh' "$R" "$DEF" 2>/dev/null | head -1 | cut -d: -f1) # `fallback`: no server-side protection on this plan, so this loop merges, and only after the gate
     trusted() { [[ $TRUST == *" $1 "* ]]; }
     owner_approved() { local t; t=$(gh api "repos/$R/issues/$1/timeline" --paginate --jq '[.[]|select(.event=="labeled" and .label.name=="owner:approved" and ((" "+.actor.login+" ")|inside(env.TRUST)))|.created_at]|last // empty'); [ -n "$t" ] || return 1
-      for e in $(gh api graphql -F n="$1" -f query='query($n:Int!){repository(owner:"{owner}",name:"{repo}"){issue(number:$n){userContentEdits(first:50){nodes{editor{login}createdAt}}}}}' --jq ".data.repository.issue.userContentEdits.nodes[]|select(.createdAt>\"$t\")|.editor.login"); do trusted "$e" || return 1; done; }
+      local ed; ed=$(gh api graphql -F o='{owner}' -F r='{repo}' -F n="$1" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(first:50){nodes{editor{login}createdAt}}}}}' --jq ".data.repository.issue.userContentEdits.nodes[]|select(.createdAt>\"$t\")|.editor.login") || return 1 # fail closed: an error body is not a list of editors
+      for e in $ed; do trusted "$e" || return 1; done; }
     reviewer_args() { # Opus for risk:R2 or a path in the gated-paths file, else Sonnet
       local f p; gh pr view "$1" --json labels --jq '.labels[].name' | grep -qx 'risk:R2' && { echo "$REVIEWER_ARGS_OPUS"; return; }
       for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do

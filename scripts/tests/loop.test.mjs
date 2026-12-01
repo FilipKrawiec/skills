@@ -23,7 +23,9 @@ const [c1, c2] = pos;
 if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE' });
 else if (c1 === 'label') {}
 else if (c1 === 'api' && pos[1] === 'user') out({ login });
-else if (c1 === 'api' && pos[1] === 'graphql') out({ data: { repository: { issue: { userContentEdits: { nodes: (s.edits || {})[pos[2].slice(2)] || [] } } } } });
+else if (c1 === 'api' && pos[1] === 'graphql') { // like gh: {owner}/{repo} are replaced in the endpoint and -F values, never inside a -f query string
+  if (a.some(x => x.startsWith('query=') && /\\{(owner|repo)\\}/.test(x))) { console.log('{"data":{"repository":null},"errors":[{"type":"NOT_FOUND"}]}'); process.exit(1); }
+  out({ data: { repository: { issue: { userContentEdits: { nodes: (s.edits || {})[a.find(x => /^n=\\d+$/.test(x)).slice(2)] || [] } } } } }); }
 else if (c1 === 'api' && pos[1].endsWith('/timeline')) out((s.timeline || {})[pos[1].split('/')[4]] || []);
 else if (c1 === 'api' && pos[1].endsWith('/protection')) { if (s.plan403) console.error('Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)'); process.exit(1); }
 else if (c1 === 'api' && pos[1].includes('/contents/')) process.exit(1);
