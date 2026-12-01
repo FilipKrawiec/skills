@@ -32,7 +32,7 @@ def verdicts: [(.reviews[]?, .comments[]?) | .body | scan("<!-- (?:agent-review 
 def ok: . == "ready" or . == "approved";
 [.[] | verdicts] as $v
 | ([$v[] | select(length == 1 and (.[0] | ok))] | length) as $first
-| "merged PRs \($v|length), with a verdict \([$v[]|select(length>0)]|length), approved on the first pass \($first) = \(100*$first/($v|length)|round)%"
+| "merged PRs \($v|length), with a verdict \([$v[]|select(length>0)]|length), approved on the first pass \($first) = \(100*$first/([$v|length,1]|max)|round)%"
 ' prs.json
 ```
 
@@ -42,7 +42,7 @@ def ok: . == "ready" or . == "approved";
 jq -r '
 def verdicts: [(.reviews[]?, .comments[]?) | .body | scan("<!-- (?:agent-review sha=|loop:verdict head=)(\\w+) (?:round=\\d+ verdict=)?([a-z]+)")] | group_by(.[0]) | map(.[-1][1]);
 [.[] | verdicts | length | select(. > 0)] as $n
-| "PRs with a review \($n|length), rounds per PR: mean \(($n|add)/($n|length)*100|round/100), max \($n|max), distribution \($n|group_by(.)|map("\(.[0]) round(s): \(length)")|join(", "))"
+| "PRs with a review \($n|length), rounds per PR: mean \((($n|add // 0)/([$n|length,1]|max))*100|round/100), max \($n|max // 0), distribution \($n|group_by(.)|map("\(.[0]) round(s): \(length)")|join(", "))"
 ' prs.json
 ```
 
@@ -73,7 +73,7 @@ def at: .mergedAt | fromdateiso8601;
 | [.[] | select(.mergedAt >= $from and (.number | IN($sel[])))] as $in
 | [$in[] | select(fix)] as $fixes
 | [$fixes[] | . as $f | [(.title + " " + (.body // "")) | scan("#(\\d+)") | .[0] | select(. != ($f.number|tostring)) | $by[.] | select(. != null and (fix | not) and at <= ($f|at) and ($f|at) - at <= 604800)] | select(length > 0)] as $quick
-| "merged \($in|length); fix PRs \($fixes|length) = \(100*($fixes|length)/($in|length)|round)%; fix PRs naming a PR merged in the 7 days before them: \($quick|length) = \(100*($quick|length)/($in|length)|round)% of merged PRs"
+| "merged \($in|length); fix PRs \($fixes|length) = \(100*($fixes|length)/([$in|length,1]|max)|round)%; fix PRs naming a PR merged in the 7 days before them: \($quick|length) = \(100*($quick|length)/([$in|length,1]|max)|round)% of merged PRs"
 ' all.json
 ```
 
@@ -135,9 +135,7 @@ Add by hand any PR that fixes the epic without closing a slice. Record the four 
 
 ## Reviewer model switch-back
 
-The Reviewer is Sonnet medium for R0 and R1 and Opus medium for R2 and gated paths (epic #870, partly superseding the 17 November decision of Opus at every risk). Switch back to Opus medium at every risk when, on the first product epic after #870, either holds:
+The Reviewer is Opus medium at every risk (`AGENTS.md`). Epic #870 would move R0 and R1 to Sonnet medium, keeping Opus medium for R2 and gated paths. Switch back to Opus medium at every risk when, on the first product epic after #870, either holds:
 
 - first-pass approval is below the November figure (47%), or
 - the 7-day fix rate is above the November figure (fix PRs naming a PR from the prior 7 days above 4% of merged PRs).
-
-An epic of fewer than 20 merged PRs only extends the window to the next epic; it does not switch the model.
