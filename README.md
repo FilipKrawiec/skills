@@ -86,7 +86,7 @@ jobs:
 
 ### 3. Set branch protection
 
-One identity writes the code: whoever runs the loop, by default your own `gh` login, or optionally one bot account. The AI review is the fresh-context verify session the loop runs, not a GitHub approval, so GitHub gates only the required `verify` check. `check-protection.sh` reports which of two modes the repository is in. **Protected**: GitHub requires the `verify` check on the server. **Fallback**: the plan has no branch protection (a private repository on a free plan answers HTTP 403 "Upgrade to GitHub Pro or make this repository public"), so the committed `pre-push` hook is the gate. The fallback is not enforced server-side: anyone with write access, or a tool that ignores the hook, can still push past it. Use protected mode when you can. Try it first; set this on the default branch (here `main`), with one required status check named `verify` that runs your Verify command in CI:
+One identity writes the code: whoever runs the loop, by default your own `gh` login, or optionally one bot account. The AI review is the fresh-context verify session the loop runs, not a GitHub approval, so GitHub requires a pull request with zero approvals and the `verify` check: nobody pushes straight to the default branch, and no second account has to approve. `check-protection.sh` reports which of two modes the repository is in. **Protected**: GitHub requires the `verify` check on the server. **Fallback**: the plan has no branch protection (a private repository on a free plan answers HTTP 403 "Upgrade to GitHub Pro or make this repository public"), so the committed `pre-push` hook is the gate. The fallback is not enforced server-side: anyone with write access, or a tool that ignores the hook, can still push past it. Use protected mode when you can. Try it first; set this on the default branch (here `main`), with one required status check named `verify` that runs your Verify command in CI:
 
 ```bash
 R=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
@@ -94,13 +94,13 @@ gh api -X PUT "repos/$R/branches/main/protection" --input - <<'JSON'
 {
   "required_status_checks": { "strict": true, "contexts": ["verify"] },
   "enforce_admins": false,
-  "required_pull_request_reviews": null,
+  "required_pull_request_reviews": { "required_approving_review_count": 0 },
   "restrictions": null
 }
 JSON
 ```
 
-In the web UI this is Settings, Branches, Add rule (or Rules, Rulesets): require the status check `verify`. If the call answers HTTP 403, skip it; the repository is in fallback mode. Either way, install the `pre-push` hook, which refuses pushes to the default branch and force-pushes (in fallback mode it is the gate), then verify:
+In the web UI this is Settings, Branches, Add rule (or Rules, Rulesets): require a pull request before merging with 0 required approvals, no code-owner review and no approval of the most recent push, and require the status check `verify`. Do not delete the pull request rule: without it, anyone with write access can push to the default branch. If the call answers HTTP 403, skip it; the repository is in fallback mode. Either way, install the `pre-push` hook, which refuses pushes to the default branch and force-pushes (in fallback mode it is the gate), then verify:
 
 ```bash
 git config core.hooksPath "$LIB/plugins/common/workflow/loop"

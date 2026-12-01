@@ -23,7 +23,7 @@ Define, Spec, Build, Ship, Improve. Define is the owner's: the outcome or epic. 
 ## Verification
 
 - Verify: `just verify`. Fix: none; this repository has no formatter or autofixable lint, so build has no fix step before Verify.
-- GitHub requires only the `verify` check; CI runs the same command.
+- GitHub requires a pull request with the `verify` check and no approval; CI runs the same command.
 - Before editing, name the targeted test or validator; run it while you work. Run a full suite before starting only to reproduce a bug or set a baseline.
 - Run the verify gate once when the change is done. Never re-run it on unchanged code.
 - Read-only analysis, plan-only work and doc edits without runnable scripts need no verification.
