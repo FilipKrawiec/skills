@@ -18,7 +18,7 @@ loop epic dry='':
     PROMPTS='{{source_directory()}}/../agents'
     R=$(gh repo view --json nameWithOwner --jq .nameWithOwner); DEF=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
     RUSER=$REVIEWER_USER; [ -z "$RUSER" ] && [ -n "$REVIEWER_TOKEN" ] && RUSER=$(GH_TOKEN=$REVIEWER_TOKEN gh api user --jq .login)
-    REQ=${REQUIRED_CHECKS-$(gh api "repos/$R/branches/$DEF/protection/required_status_checks" --jq '.contexts[]' 2>/dev/null)} # the required checks come from configuration
+    REQUIRED_CHECKS=${REQUIRED_CHECKS:-}; REQ="${REQUIRED_CHECKS//none/} $(gh api "repos/$R/branches/$DEF/protection/required_status_checks" --jq '.contexts[]' 2>/dev/null) $(gh api "repos/$R/rules/branches/$DEF" --jq '.[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context' 2>/dev/null)" # protection, rulesets, config
     reviewer_args() { # Opus for risk:R2 or a path in the gated-paths file, else Sonnet
       local f p; gh pr view "$1" --json labels --jq '.labels[].name' | grep -qx 'risk:R2' && { echo "$REVIEWER_ARGS_OPUS"; return; }
       for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do
@@ -42,9 +42,9 @@ loop epic dry='':
     approved() { local tok # the verdict for this head, from the reviewer account when one is configured
       read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ] || return 1
       [ -z "$RUSER" ] || [ "$(verdict "$1" .author.login)" = "$RUSER" ]; }
-    checks() { local i n=${CHECK_POLLS:-60}; [ -z "${REQ//[$' \n']/}" ] && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # no required check configured: the local gate
-      for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
-      gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
+    checks() { local i n=${CHECK_POLLS:-60} f=--required; [ -z "${REQ//[$' \n']/}" ] && { [ "${REQUIRED_CHECKS:-}" = none ] && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; }; f=; } # none known: wait for the PR's own checks, unless REQUIRED_CHECKS=none (no CI: the local gate)
+      for i in $(seq "$n"); do [ "$(gh pr checks "$PR" $f --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
+      gh pr checks "$PR" $f --watch >/dev/null 2>&1; }
     slices=$(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|.number'); DONE=()
     while :; do n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && base=loop/$b || ok=0; done

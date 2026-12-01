@@ -25,7 +25,8 @@ else if (c1 === 'label') {}
 else if (c1 === 'api' && pos[1] === 'user') out({ login });
 else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) out(s.subIssues.map(n => s.issues[n]));
 else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1].split('/')[4]] || []).map(n => s.issues[n]));
-else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) out({ contexts: s.requiredChecks });
+else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
+else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'issue') out(s.issues[pos[2]]);
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
@@ -82,7 +83,7 @@ function scratch(t, state = {}) {
   const issue = (number, title) => ({ number, title, body: `Do ${title}`, state: 'open' });
   const initial = { issues: { 100: issue(100, 'epic'), 201: issue(201, 'first'), 202: issue(202, 'second') }, subIssues: [201, 202], blockedBy: { 202: [201] }, prs: [], requiredChecks: [], checksFail: false, ...state };
   writeFileSync(file, JSON.stringify(initial));
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true' };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none' };
   delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
   const run = (args = ['100'], extra = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
   const gh = () => JSON.parse(readFileSync(file, 'utf8'));
@@ -146,7 +147,7 @@ test('a reviewer that never approves leaves the PR labelled after one fix round,
 
 test('a failing required check blocks the review: the fix round runs, the PR is labelled and no reviewer ran', t => {
   const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], checksFail: true });
-  const r = run();
+  const r = run(['100'], { REQUIRED_CHECKS: '' });
   assert.notEqual(r.status, 0);
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer']);
   assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
@@ -164,6 +165,23 @@ test('a required check that never registers leaves the PR unready and labelled',
   const { run, gh } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1000 });
   assert.notEqual(run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
   assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+});
+
+test('required checks set through rulesets alone are waited for, not skipped for the local gate', t => {
+  const rules = [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'verify' }] } }, { type: 'deletion' }];
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], noProtection: true, rules, appearAfter: 1 });
+  const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', VERIFY_CMD: 'false' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => p.ready), [true, true]);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 2);
+});
+
+test('with no source of required checks the loop fails closed: it waits for the PR\'s own checks and never readies without them', t => {
+  const none = scratch(t, { noProtection: true });
+  assert.notEqual(none.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
+  assert.deepEqual([none.gh().prs[0].ready, none.gh().prs[0].labels], [false, ['lane:owner']]);
+  const own = scratch(t, { noProtection: true, requiredChecks: ['ci'], appearAfter: 1 });
+  assert.equal(own.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0, 'the PR\'s own check registers and passes');
 });
 
 test('the composed prompts state the loop contract over the drive steps they wrap', t => {
