@@ -66,7 +66,7 @@ findings" ;;
     touch "$AGENT_LOG.once"
     [ -n "$FAKE_NO_COMMIT" ] || [ "$issue" = "$FAKE_NO_COMMIT_ISSUE" ] || { echo "$issue" > "slice-$issue-$(date +%s)-$$.txt"; git add .; git -c user.name=t -c user.email=t@example.com commit -qm "work on $issue"; } ;;
 esac
-echo "cost: 0.25"
+if [ -n "$FAKE_JSON" ]; then printf '%s\\n' "$FAKE_JSON"; elif [ -n "$FAKE_TEXT" ]; then echo "$FAKE_TEXT"; elif [ -z "$FAKE_SILENT" ]; then echo "cost: 0.25"; fi
 `;
 
 function git(cwd, ...args) {
@@ -114,6 +114,38 @@ test('two dependent slices are delivered in order, each PR is ready with squash 
   for (const p of prs) {
     assert.equal(p.comments.filter(c => c.body.startsWith('cost: 0.25')).length, 2, 'one cost comment per session');
     assert.match(p.comments.find(c => c.body.startsWith('loop run log')).body, /auto-merge enabled on PR #\d+/);
+  }
+});
+
+const costComments = p => p.comments.filter(c => c.body.startsWith('cost: '));
+
+test('a session that prints the agent JSON result is recorded with its cost and tokens, and the cost line stays first', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const json = JSON.stringify({ type: 'result', total_cost_usd: 1.5, usage: { input_tokens: 12, output_tokens: 34, cache_read_input_tokens: 5600, cache_creation_input_tokens: 78 } });
+  const r = run(['100'], { FAKE_JSON: json });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const cs = costComments(gh().prs[0]);
+  assert.equal(cs.length, 2);
+  for (const c of cs) {
+    assert.match(c.body, /^cost: 1\.5\ntokens: input 12, output 34, cache-read 5600, cache-write 78\n<!-- loop:cost (implementer|reviewer) -->$/);
+    assert.ok(Number(c.body.split('\n')[0].slice(6)) > 0);
+  }
+});
+
+test('the default role arguments ask for the JSON result', () => {
+  const src = readFileSync(recipe, 'utf8');
+  for (const v of ['IMPLEMENTER_ARGS', 'REVIEWER_ARGS_SONNET', 'REVIEWER_ARGS_OPUS']) assert.match(src, new RegExp(`${v} := env\\('${v}', '[^']*--output-format json`));
+});
+
+test('a session whose usage cannot be read is recorded as unreported, never as zero', t => {
+  for (const extra of [{ FAKE_SILENT: '1' }, { FAKE_TEXT: 'done, no figure' }, { FAKE_JSON: '{"type":"result","total_cost_usd":0,"usage":{"input_tokens":0}}' }, { FAKE_JSON: '{"type":"resu' }]) {
+    const { run, gh } = scratch(t, { subIssues: [201] });
+    const r = run(['100'], extra);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const cs = costComments(gh().prs[0]);
+    assert.equal(cs.length, 2);
+    for (const c of cs) assert.equal(c.body.split('\n')[0], 'cost: unreported', JSON.stringify(extra));
+    assert.ok(cs.every(c => !/tokens:/.test(c.body)));
   }
 });
 

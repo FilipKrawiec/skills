@@ -4,9 +4,9 @@
 # VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
 # `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
-export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5')
-export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3')
-export REVIEWER_ARGS_OPUS := env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --max-budget-usd 6')
+export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
+export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
+export REVIEWER_ARGS_OPUS := env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --max-budget-usd 6 --output-format json')
 export VERIFY_CMD := env('VERIFY_CMD', '')
 export VERIFY_CHECK := env('VERIFY_CHECK', 'verify')
 export FIX_CMD := env('FIX_CMD', '')
@@ -35,8 +35,9 @@ loop epic dry='':
       echo "$REVIEWER_ARGS_SONNET"; }
     [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }
     COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }
-    post() { local c; [ -n "$PR" ] || return 0; for c in ${COSTS[@]+"${COSTS[@]}"}; do
-      gh pr comment "$PR" --body "cost: ${c#* }"$'\n'"<!-- loop:cost ${c%% *} -->" >/dev/null; done; COSTS=(); }
+    post() { local c role usd i o r w b; [ -n "$PR" ] || return 0; for c in ${COSTS[@]+"${COSTS[@]}"}; do
+      read -r role usd i o r w <<<"$c"; b="cost: $usd"; [ -z "$i" ] || b+=$'\n'"tokens: input $i, output $o, cache-read $r, cache-write $w"
+      gh pr comment "$PR" --body "$b"$'\n'"<!-- loop:cost $role -->" >/dev/null; done; COSTS=(); }
     stop() { say "stopped on #$n: $1"; post
       [ -n "$PR" ] && { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null
         gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; }; exit 1; }
@@ -48,7 +49,9 @@ loop epic dry='':
     run() { local pid dog rc c # role args: a fresh session in the worktree, stopped at CAP_SECS
       (cd "$WT" && exec $AGENT_CMD $2) <"$TASK" >"$OUT" 2>&1 & pid=$!
       (sleep "$CAP_SECS"; kill $pid) >/dev/null 2>&1 & dog=$!; wait $pid; rc=$?; pkill -P $dog 2>/dev/null; kill $dog 2>/dev/null
-      c=$(grep -oiE 'cost[a-z_]*["=: $]+[0-9]+(\.[0-9]+)?' "$OUT" | tail -1 | grep -oE '[0-9.]+$'); COSTS+=("$1 ${c:-unreported}"); return $rc; }
+      c=$(jq -rs 'last|select(type=="object" and (.total_cost_usd//0)>0)|"\(.total_cost_usd) \(.usage.input_tokens//0) \(.usage.output_tokens//0) \(.usage.cache_read_input_tokens//0) \(.usage.cache_creation_input_tokens//0)"' "$OUT" 2>/dev/null) # the agent's JSON result
+      [ -n "$c" ] || c=$(grep -oiE 'cost[a-z_]*["=: $]+[0-9]+(\.[0-9]+)?' "$OUT" | tail -1 | grep -oE '[0-9.]+$' | grep -vE '^0+(\.0*)?$') # a zero is no cost; text fallback, for another agent command
+      COSTS+=("$1 ${c:-unreported}"); return $rc; }
     verdict() { gh pr view "$PR" --json comments --jq "[.comments[]|select(.body|startswith(\"<!-- loop:verdict head=$1 \"))|select(env.PUB!=\"true\" or ((\" \"+.author.login+\" \")|inside(env.TRUST)))]|last // empty|$2"; }
     approved() { local tok # the verdict for this head
       read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ]; }
