@@ -4,7 +4,7 @@ Read when changing labels, ownership or an issue after creation.
 
 ## Transition
 
-Add a fenced `scope` JSON packet (see the example; a trailing `/` covers a subtree) when the changed paths are known. A follow-up to an unmerged PR is its own issue and PR from the default branch, and lists that PR in `dependencies` only when it builds on its code. It joins the open PR only before that PR's first review verdict and while the diff stays under the size cap (`build`). A `type:bug` needs an observed failure; a slice ("Part of epic #N", "Split from #N") with none is a `type:story`. Re-read, then replace conflicting family labels; keep others and owner holds.
+Add a fenced `scope` JSON packet (see the example; a trailing `/` covers a subtree) when the changed paths are known. A follow-up to an unmerged PR is its own issue and PR from the default branch, and lists that PR in `dependencies` only when it builds on its code. It joins the open PR only before that PR's first review verdict and while the diff stays under the project's PR size cap (`build`). A `type:bug` needs an observed failure; a slice ("Part of epic #N", "Split from #N") with none is a `type:story`. Re-read, then replace conflicting family labels; keep others and owner holds.
 
 | Actor | Transition | Condition and consequence |
 | --- | --- | --- |
