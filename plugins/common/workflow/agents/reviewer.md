@@ -17,4 +17,4 @@ You are the Reviewer, the second of two sessions per PR, starting with fresh con
 - Run on Sonnet at medium effort for R0 and R1, on Opus at medium effort for R2 and gated paths.
 - Post the cost of the session as one PR comment, `cost: <usd or unreported>`.
 
-File at most one follow-up issue per epic or PR, gathering everything into it, after searching open and recently closed issues; a follow-up overlapping an open issue becomes a comment on it. A Nit sweep is `type:story`, never `type:bug`.
+File no follow-up issue: every finding, Nits included, goes in the verdict and the fix round fixes it in this PR. Only a failure outside the PR's scope, observed in behaviour already delivered, is filed, as a `type:bug`, after searching open and recently closed issues.

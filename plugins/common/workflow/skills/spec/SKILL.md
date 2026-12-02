@@ -12,12 +12,12 @@ The `lane:owner` label (the lane label) marks an issue the owner must take part 
 
 ## Issue template
 
-- **Outcome:** one sentence naming who gets what, and `Part of epic #N` for a slice.
+- **Outcome:** one sentence naming who gets what, and `Part of epic #N` for an epic's slice.
 - **Acceptance criteria:** observable, each ending with the check that proves it (a test, command or capture). Never write a conditional criterion; test-only work needs behavior criteria.
 - **Non-goals:** what the issue leaves out.
 - Optional fenced `scope` JSON of the paths it changes and its `dependencies`, as in [issue-example.md](references/issue-example.md).
 
-Titles use `feat`, `fix`, `docs/test/ci/refactor/perf` or `epic`, then area and outcome. Each open issue has a native milestone and one type: an epic, or a story or bug under one epic (epics never nest). The type rule: only a reported failing behaviour (a fault in behaviour already delivered, or a main-red failure) is a `type:bug`; a planned epic slice, a refinement slice, a split of an issue, a refactor, a perf or size budget, a design change, an audit or review follow-up and a gap an outcome review finds in a criterion are `type:story`. Split per [split.md](references/split.md), never by size; read [epics.md](references/epics.md) before changing an epic.
+Titles use `feat`, `fix`, `docs/test/ci/refactor/perf` or `epic`, then area and outcome. Each open issue has a native milestone and one type: an epic, or a story or bug. A story or bug sits under the epic it serves; one that is a whole outcome on its own (tooling, a refactor, a fix, a budget) stands alone with no epic. Epics never nest. The type rule: only a reported failing behaviour (a fault in behaviour already delivered, or a main-red failure) is a `type:bug`; a planned epic slice, a refinement slice, a split of an issue, a refactor, a perf or size budget, a design change, an audit or review follow-up and a gap an outcome review finds in a criterion are `type:story`. Split per [split.md](references/split.md), never by size; read [epics.md](references/epics.md) before changing an epic.
 
 Reserve for the owner a changed strategy, a new paid service or a budget increase, and a weakened authority, credential, release or quality gate; continue independent work during the wait. Record product choices as [decision records](references/decision-records.md). Label transitions and board status: [transitions.md](references/transitions.md), [board-status.md](references/board-status.md).
 

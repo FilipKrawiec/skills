@@ -21,8 +21,8 @@ A fresh session reviews the head, never its committer, in one pass:
 1. Trace each criterion to code that runs in production and to a test that fails without it.
 2. Check correctness: edge cases, failure paths, security, data loss, callers outside the diff.
 3. Check fit against the repository's rules, citing `file:line`.
-4. Report blocking defects only. Tag each verified finding Blocker, Important or Nit. Only Blocker and Important block; Nits never do.
+4. Report verified defects only. Tag each finding Blocker, Important or Nit. Only Blocker and Important block; Nits never do.
 
 Assess risk by failure and recovery: R0 is trivially reverted, R1 is recoverable with a revert, R2 loses data, money or access, or cannot be undone. Review R0 and R1 on Sonnet at medium effort; R2 and gated paths (auth, payments, data migrations, release) on Opus at medium effort. Look for slow patterns in UI and loops: work repeated per item or per render, queries inside loops, unbounded lists.
 
-Fix blocking findings once, then re-check only the delta. The build ends when the Reviewer approves: the session marks the PR ready and enables squash auto-merge pinned to the approved head (`gh pr merge <pr> --auto --squash --match-head-commit <sha>`), so GitHub merges it once `verify` passes. A slice labelled `lane:owner` stays ready for the owner's merge. Never merge with `--admin` or bypass protections.
+Fix every finding once in this PR, Nits included, then re-check only the delta; file none as a follow-up. The build ends when the Reviewer approves: the session marks the PR ready and enables squash auto-merge pinned to the approved head (`gh pr merge <pr> --auto --squash --match-head-commit <sha>`), so GitHub merges it once `verify` passes. A slice labelled `lane:owner` stays ready for the owner's merge. Never merge with `--admin` or bypass protections.
