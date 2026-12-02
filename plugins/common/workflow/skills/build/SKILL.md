@@ -21,8 +21,10 @@ A fresh session reviews the head, never its committer, in one pass:
 1. Trace each criterion to code that runs in production and to a test that fails without it: read the test against the code, and when in doubt remove that code and run the one focused test. New production behaviour with a missing or vacuous test is a Blocker.
 2. Check correctness: edge cases, failure paths, security, data loss, callers outside the diff.
 3. Check fit against the repository's rules, citing `file:line`.
-4. Report verified defects only. Tag each finding Blocker, Important or Nit. Only Blocker and Important block; Nits never do.
+4. Report verified defects only. Tag each finding Blocker, Important or Nit. Only Blocker and Important block; Nits never do. A finding about the PR description or other metadata alone (body, title, labels, links) is a Nit that gives the corrected text. The session that owns the PR applies that text before it marks the PR ready.
 
 Assess risk by failure and recovery: R0 is trivially reverted, R1 is recoverable with a revert, R2 loses data, money or access, or cannot be undone. Review R0 and R1 on Sonnet at medium effort; R2 and gated paths (auth, payments, data migrations, release) on Opus at medium effort. Look for slow patterns in UI and loops: work repeated per item or per render, queries inside loops, unbounded lists.
 
 Fix every finding once in this PR, Nits included, then re-check only the delta; file none as a follow-up. The build ends when the Reviewer approves: the session marks the PR ready and enables squash auto-merge pinned to the approved head (`gh pr merge <pr> --auto --squash --match-head-commit <sha>`), so GitHub merges it once `verify` passes. A slice labelled `lane:owner` stays ready for the owner's merge. Never merge with `--admin` or bypass protections.
+
+A PR waits for the owner only for an owner gate (`lane:owner` or a gated path the project reserves for the owner) or for a Blocker or Important code finding still open after the fix round. A description or metadata finding never sends it there, because it is a Nit: a build session applies the corrected text before marking the PR ready, and the loop, which writes its own body, has no such round.
