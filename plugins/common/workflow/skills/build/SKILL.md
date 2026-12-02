@@ -1,6 +1,6 @@
 ---
 name: build
-description: Use when building an issue: plan it, implement it test-first, then verify it as a fresh reviewer before the PR is ready and set to auto-merge.
+description: Use when building an issue: plan it, implement it with its tests, then verify it as a fresh reviewer before the PR is ready and set to auto-merge.
 allowed-tools: Skill Read Edit Write Bash(gh:*,git:*,just:*,node:*)
 ---
 
@@ -8,17 +8,17 @@ allowed-tools: Skill Read Edit Write Bash(gh:*,git:*,just:*,node:*)
 
 ## 1. Plan
 
-Read the issue (`spec` form) and the code it touches. Search the whole repository for each unit a criterion needs and reuse it; lift it to a shared home first, never copy. Each plan step names its criterion, paths, and the failing test to write first. Before an epic is sliced, post a design note: a comment starting `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, and what is lifted first. The Reviewer answers with `<!-- workflow:design-gate verdict=approved -->` or `<!-- workflow:design-gate verdict=changes -->`; slice only once approved. A slice that builds a second copy of a unit the note names is a Blocker.
+Read the issue (`spec` form) and the code it touches. Search the whole repository for each unit a criterion needs and reuse it; lift it to a shared home first, never copy. Each plan step names its criterion, paths, and the tests it adds. Before an epic is sliced, post a design note: a comment starting `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, and what is lifted first. The Reviewer answers with `<!-- workflow:design-gate verdict=approved -->` or `<!-- workflow:design-gate verdict=changes -->`; slice only once approved. A slice that builds a second copy of a unit the note names is a Blocker.
 
 ## 2. Implement
 
-Work test-first through `tdd` and `architecture`; run focused tests while working. Run the project's fix command (named in `AGENTS.md`) before the gate. Never hand-edit formatting or autofixable lint findings: a formatting failure in CI is fixed by running that command, and a failure it does not resolve is reported, not hand-edited. Run the gate once when complete. Add nothing the issue did not ask for.
+Work through `tdd` and `architecture`, in this order: write the tests with the implementation, run the focused tests, refactor, run the project's fix command (named in `AGENTS.md`), run the verify command once, then push. Never hand-edit formatting or autofixable lint findings: a formatting failure in CI is fixed by running that command, and a failure it does not resolve is reported, not hand-edited. After a review fix, run only the focused tests the fix touches; CI's `verify` covers the rest. Add nothing the issue did not ask for.
 
 ## 3. Verify
 
 A fresh session reviews the head, never its committer, in one pass:
 
-1. Trace each criterion to code that runs in production and to a test that fails without it.
+1. Trace each criterion to code that runs in production and to a test that fails without it: read the test against the code, and when in doubt remove that code and run the one focused test. New production behaviour with a missing or vacuous test is a Blocker.
 2. Check correctness: edge cases, failure paths, security, data loss, callers outside the diff.
 3. Check fit against the repository's rules, citing `file:line`.
 4. Report blocking defects only. Tag each verified finding Blocker, Important or Nit. Only Blocker and Important block; Nits never do.
