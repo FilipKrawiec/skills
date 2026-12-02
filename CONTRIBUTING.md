@@ -27,7 +27,7 @@ Run `just verify` once on completed changes. It validates the plugin manifests a
 
 Each package's `package-metadata.json` and `.claude-plugin/plugin.json` carry its name, description and version, and `.claude-plugin/marketplace.json` lists the packages. Edit them by hand and keep them equal; the release recipe is the only thing that changes a version.
 
-Deliver through the loop (`just loop <epic>`): an implementer session builds each slice, CI runs, a fresh reviewer session reviews the head, the loop marks the PR ready for the owner and stops. The owner merges, then `ship` finalizes. Optional suggestions may remain follow-ups; merge approval is not production approval.
+Deliver through the loop (`just loop <epic>`): an implementer session builds each slice, CI runs, a fresh reviewer session reviews the head, the loop marks the PR ready for the owner and stops. The owner merges, then `ship` finalizes. Review findings are fixed in the PR, never filed as follow-ups; merge approval is not production approval.
 
 ## Releases
 

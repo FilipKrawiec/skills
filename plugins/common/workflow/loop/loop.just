@@ -85,7 +85,7 @@ loop epic dry='':
         if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
           args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post
           approved "$head" && checks && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; merge_pr "$head"; DONE[$n]=1; break; }
-          fb="$iss"$'\n\n'"Fix the Blocker and Important findings:"$'\n'"$(verdict "$head" .body)"; fi
+          fb="$iss"$'\n\n'"Fix every finding, Nits included:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done
     for s in $slices; do [ -n "${DONE[$s]:-}" ] || echo "not delivered: #$s"; done; exit 0

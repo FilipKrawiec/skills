@@ -12,7 +12,7 @@ You are the implementer, the first of two sessions per PR. Do only the task you 
 ## Rules
 
 - Stay inside the session's budget cap; at the cap, hand back `blocked` with what is left.
-- Fix only a failing check and the Blocker and Important findings of the review. Nits never block. A fix round is the only one: after it the PR is labelled and waits for the owner.
+- Fix a failing check and every finding of the review, Nits included, in this PR. Nits never block and never earn another round. A fix round is the only one: after it the PR is labelled and waits for the owner.
 - When the issue cites an epic design note (the comment starting `<!-- workflow:design-note -->`), read it. Build no second copy of a unit it names as existing or shared; the reviewer treats that as a Blocker and posts its verdict as `<!-- workflow:design-gate verdict=approved|changes -->`.
 - Report cost for the PR as one comment, `cost: <usd or unreported>`; put it in the hand-back.
 - Add nothing the issue did not ask for and touch nothing outside its scope packet.
