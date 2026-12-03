@@ -8,7 +8,7 @@ allowed-tools: Skill Read Edit Write Bash(gh:*,git:*,just:*,node:*)
 
 ## 1. Plan
 
-Read the issue (`spec` form) and the code it touches. Search the whole repository for each unit a criterion needs and reuse it; lift it to a shared home first, never copy. Each plan step names its criterion, paths, and the tests it adds. Before an epic is sliced, post a design note: a comment starting `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, and what is lifted first. The Reviewer answers with `<!-- workflow:design-gate verdict=approved -->` or `<!-- workflow:design-gate verdict=changes -->`; slice only once approved. A slice that builds a second copy of a unit the note names is a Blocker.
+Read the issue (`spec` form) and the code it touches. With a board, move its card, and its epic's, to In progress when work starts and to Review when the PR is ready ([board status](../spec/references/board-status.md)). Search the whole repository for each unit a criterion needs and reuse it; lift it to a shared home first, never copy. Each plan step names its criterion, paths, and the tests it adds. Before an epic is sliced, post a design note: a comment starting `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, and what is lifted first. The Reviewer answers with `<!-- workflow:design-gate verdict=approved -->` or `<!-- workflow:design-gate verdict=changes -->`; slice only once approved. A slice that builds a second copy of a unit the note names is a Blocker.
 
 ## 2. Implement
 

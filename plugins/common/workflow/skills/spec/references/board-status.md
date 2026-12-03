@@ -1,6 +1,6 @@
 # Board status
 
-With a board, status is:
+With a board, every issue is on it (`spec` adds it at creation; add a missing one with `gh project item-add`) and status is:
 
 - Todo for ready work;
 - In Progress for active work and draft PRs;
