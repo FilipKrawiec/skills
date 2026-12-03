@@ -20,7 +20,14 @@ const out = json => { const jq = flag('--jq'); if (!jq) return console.log(JSON.
 const login = process.env.GH_LOGIN || 'solo';
 const pr = n => s.prs.find(p => p.number === Number(n));
 const [c1, c2] = pos;
-if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE' });
+if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE', projectsV2: { Nodes: s.projects || [] } });
+else if (c1 === 'project') { // a board: item-add puts the issue's card on it, item-edit sets its Status by option name
+  s.projectCalls = (s.projectCalls || 0) + 1; save();
+  const board = (s.projects || []).find(p => p.number === Number(pos[2]) && p.resourcePath.split('/')[2] === flag('--owner')); const url = flag('--url'); const cards = s.cards = s.cards || {};
+  if (!board || s.boardFails) process.exit(1);
+  if (c2 === 'item-add') { cards[url] = cards[url] || []; save(); }
+  else if (c2 === 'item-edit' && cards[url] && flag('--field') === 'Status') { cards[url].push(flag('--value')); save(); }
+  else process.exit(1); }
 else if (c1 === 'label') {}
 else if (c1 === 'api' && pos[1] === 'user') out({ login });
 else if (c1 === 'api' && pos[1] === 'graphql') { // like gh: {owner}/{repo} are replaced in the endpoint and -F values, never inside a -f query string
@@ -33,7 +40,7 @@ else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) out(s.subIssues.map(n =
 else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1].split('/')[4]] || []).map(n => s.issues[n]));
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
-else if (c1 === 'issue') out(s.issues[pos[2]]);
+else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
 else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
@@ -115,6 +122,33 @@ test('two dependent slices are delivered in order, each PR is ready with squash 
     assert.equal(p.comments.filter(c => c.body.startsWith('cost: 0.25')).length, 2, 'one cost comment per session');
     assert.match(p.comments.find(c => c.body.startsWith('loop run log')).body, /auto-merge enabled on PR #\d+/);
   }
+});
+
+const BOARD = { projects: [{ number: 7, title: 'Board', resourcePath: '/users/o/projects/7' }] };
+const card = n => 'https://github.com/o/r/issues/' + n;
+
+test('with a linked board each slice\'s card goes In progress when the implementer starts and Review once its PR is ready; the epic\'s card is left alone', t => {
+  const { run, gh } = scratch(t, BOARD);
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const { cards, unexpected } = gh();
+  assert.equal(unexpected, undefined);
+  assert.deepEqual(cards, { [card(201)]: ['In progress', 'Review'], [card(202)]: ['In progress', 'Review'] });
+});
+
+test('a repository with no board makes no project calls', t => {
+  const { run, gh } = scratch(t);
+  assert.equal(run().status, 0);
+  assert.equal(gh().projectCalls, undefined);
+});
+
+test('a board failure is only a log line: the loop still delivers the slice', t => {
+  const { run, gh } = scratch(t, { ...BOARD, subIssues: [201], boardFails: true });
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /board: card #201 not moved to In progress/);
+  assert.match(r.stdout, /board: card #201 not moved to Review/);
+  assert.equal(gh().prs[0].ready, true);
 });
 
 const costComments = p => p.comments.filter(c => c.body.startsWith('cost: '));

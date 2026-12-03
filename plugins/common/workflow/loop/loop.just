@@ -35,6 +35,9 @@ loop epic dry='':
       echo "$REVIEWER_ARGS_SONNET"; }
     [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }
     COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }
+    read -r BN BO < <(gh repo view --json projectsV2 --jq '.projectsV2.Nodes[0]|select(.)|"\(.number) \(.resourcePath|split("/")[2])"' 2>/dev/null) # the first linked board, if any
+    card() { local u; [ -n "${BN:-}" ] || return 0; u=$(gh issue view "$n" --json url --jq .url) && gh project item-add "$BN" --owner "$BO" --url "$u" >/dev/null 2>&1 \
+      && gh project item-edit "$BN" --owner "$BO" --url "$u" --field Status --value "$1" >/dev/null 2>&1 || say "board: card #$n not moved to $1"; } # never stops the loop
     post() { local c role usd i o r w b; [ -n "$PR" ] || return 0; for c in ${COSTS[@]+"${COSTS[@]}"}; do
       read -r role usd i o r w <<<"$c"; b="cost: $usd"; [ -z "$i" ] || b+=$'\n'"tokens: input $i, output $o, cache-read $r, cache-write $w"
       gh pr comment "$PR" --body "$b"$'\n'"<!-- loop:cost $role -->" >/dev/null; done; COSTS=(); }
@@ -74,7 +77,7 @@ loop epic dry='':
       git fetch -q origin || exit 1 # resume: an existing worktree, local branch or pushed branch is reused, and so is its PR
       if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
       else git show-ref -q --verify "refs/remotes/origin/$BR" && src=origin/$BR; git worktree add -q -b "$BR" "$WT" "$src" || exit 1; fi
-      iss=$(gh issue view "$n" --json number,title,body --jq '"Issue #\(.number): \(.title)\n\n\(.body)"'); fb=$iss; say "slice #$n: implementer on $BR"
+      iss=$(gh issue view "$n" --json number,title,body --jq '"Issue #\(.number): \(.title)\n\n\(.body)"'); fb=$iss; say "slice #$n: implementer on $BR"; card 'In progress'
       for round in 1 2; do bad=''; task implementer "$fb"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
         [ "$(git -C "$WT" rev-list --count "${base:-origin/$DEF}..HEAD")" -gt 0 ] || stop "the implementer made no commit"
         head=$(git -C "$WT" rev-parse HEAD); [ "$head" != "$prev" ] || stop "no fix commit on ${head:0:8}"; prev=$head
@@ -84,7 +87,7 @@ loop epic dry='':
         post; checks && say "round $round: required check passed on ${head:0:8}" || { say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1; }
         if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
           args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post
-          approved "$head" && checks && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; merge_pr "$head"; DONE[$n]=1; break; }
+          approved "$head" && checks && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; DONE[$n]=1; break; }
           fb="$iss"$'\n\n'"Fix every finding, Nits included:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done

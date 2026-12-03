@@ -10,7 +10,7 @@ Add a fenced `scope` JSON packet (see the example; a trailing `/` covers a subtr
 | --- | --- | --- |
 | Owner's session | add `lane:owner` | Owner participation required; record what agents can prepare. |
 | Owner's session | remove `lane:owner` | Participation resolved and authority covers the rest; ready and unblocked goes to Todo. |
-| Loop | add `state:started` | Exclusive assignment; In Progress. |
+| Loop | add `state:started` | Exclusive assignment; In progress. |
 | Loop | remove `state:started` | PR marked ready (Review; the open PR still excludes reassignment), or work completed, returned or reverted (record evidence or replan). |
 | Owner's session | close a slice | Merged evidence proves its criteria; Done. |
 | Owner's session | close an epic | Closed slices delivered to test cover every criterion; Done. |
