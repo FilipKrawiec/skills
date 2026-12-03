@@ -16,6 +16,8 @@ Work through `tdd` and `architecture`, in this order: write the tests with the i
 
 Ship each ask on its own. Once an ask's focused tests pass, commit and push it at once; open the PR as a draft on the first push, so a lost session resumes from the branch. Never carry unpushed commits from one ask into the next: each ask is its own PR from the default branch and lands within about an hour. Held work grows past size limits and dies with an offline session.
 
+Fix a flaky test at once. A test that fails or stalls without a related change gets its own small PR from the default branch: find the cause and make the test deterministic. Rerun the blocked check only once that fix lands; never rerun it unchanged as the fix, and never file a flaky test as a follow-up issue instead.
+
 ## 3. Verify
 
 A fresh session reviews the head, never its committer, in one pass:
