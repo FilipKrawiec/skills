@@ -22,6 +22,6 @@ Titles use `feat`, `fix`, `docs/test/ci/refactor/perf` or `epic`, then area and 
 
 Reserve for the owner a changed strategy, a new paid service or a budget increase, and a weakened authority, credential, release or quality gate; continue independent work during the wait. Record product choices as [decision records](references/decision-records.md). Label transitions and board status: [transitions.md](references/transitions.md), [board-status.md](references/board-status.md).
 
-Create an issue with `gh issue create` only after that search finds no match.
+Create an issue with `gh issue create` only after that search finds no match. With a board, pass `--project "<board>"` so every issue, slices and follow-ups included, lands on it; `<board>` is the repository's linked project title (`gh repo view --json projectsV2`), and when it lists more than one, the board the repository's docs name wins, otherwise the first. A board's auto-add filter misses issues, so never rely on it.
 
 **Exit gate:** a grounded issue with outcome, criteria each naming its check, and non-goals; reserved decisions recorded.
