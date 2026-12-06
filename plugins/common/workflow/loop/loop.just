@@ -3,6 +3,8 @@
 # GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL on the slice, leaves the PR ready for the owner to merge.
 # VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
 # `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
+# A `.loop-pause` file in the working directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push
+# while that many open PRs have their $VERIFY_CHECK check queued or running.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
@@ -15,6 +17,7 @@ export GATED_PATHS_FILE := env('GATED_PATHS_FILE', '.agents/gated-paths')
 export OWNER_LABEL := env('OWNER_LABEL', 'lane:owner')
 export TRUSTED_AUTHORS := env('TRUSTED_AUTHORS', '')
 export AUTO_MERGE := env('AUTO_MERGE', '1')
+export MAX_IN_CI := env('MAX_IN_CI', '0')
 
 loop epic dry='':
     #!/usr/bin/env bash
@@ -61,13 +64,18 @@ loop epic dry='':
           case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 1; fi
       for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
       gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
+    in_ci() { gh pr list --state open --limit 200 --json number,statusCheckRollup --jq '[.[]|select(any(.statusCheckRollup[]?; (.name // .context)==env.VERIFY_CHECK and ((.status // .state) | IN("QUEUED","IN_PROGRESS","PENDING","WAITING","REQUESTED"))))]|length' 2>/dev/null || echo 0; }
+    ci_slot() { local c w='' # MAX_IN_CI > 0: wait until fewer than MAX_IN_CI open PRs have the $VERIFY_CHECK check queued or running
+      [ "${MAX_IN_CI:-0}" -gt 0 ] 2>/dev/null || return 0
+      while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; sleep "${POLL_SECS:-5}"; done; }
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
       if [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; then say "PR #$PR waits for the owner to merge"
       elif gh pr merge "$PR" --auto --squash --match-head-commit "$1" >/dev/null; then say "auto-merge enabled on PR #$PR at ${1:0:8}"
       else say "auto-merge refused on PR #$PR; it waits for the owner"; fi; }
     slices=''; DONE=(); for s in $(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|"\(.number):\(.user.login)"'); do
       [ "$PUB" = true ] && ! trusted "${s#*:}" && ! owner_approved "${s%%:*}" && { echo "skipped #${s%%:*}: untrusted author (public repository)"; continue; }; slices+=" ${s%%:*}"; done
-    while :; do n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
+    while :; do [ -e .loop-pause ] && { echo "paused: .loop-pause is present; remove it and run again to resume"; break; }
+      n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && base=loop/$b || ok=0; done
         [ $ok = 1 ] && { n=$s; break; }; done
       [ -z "$n" ] && break; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
@@ -78,7 +86,7 @@ loop epic dry='':
       for round in 1 2; do bad=''; task implementer "$fb"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
         [ "$(git -C "$WT" rev-list --count "${base:-origin/$DEF}..HEAD")" -gt 0 ] || stop "the implementer made no commit"
         head=$(git -C "$WT" rev-parse HEAD); [ "$head" != "$prev" ] || stop "no fix commit on ${head:0:8}"; prev=$head
-        git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
+        ci_slot; git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
         post; checks && say "round $round: required check passed on ${head:0:8}" || { say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1; }
