@@ -10,7 +10,7 @@ allowed-tools: Read Bash(gh:*,git:*,node:*,just:*)
 
 GitHub's auto-merge, once `verify` passes, or the owner's merge of a `lane:owner` PR is the merge. Never merge a PR yourself, merge with `--admin` or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. Report a red base with its culprit.
 
-A merge frees the one review slot, and the repository's queue workflow marks the oldest `review:queued` draft ready. Once it is ready, enable squash auto-merge on it pinned to the head its review approved (the build's comment), unless it is labelled `lane:owner`; a head pushed after that approval goes back through Build's verify step.
+A merge frees the one review slot, and the repository's queue workflow marks the oldest `review:queued` draft ready. Once it is ready, if auto-merge is still off, enable squash auto-merge on it pinned to the head its review approved (the build's `Approved head:` comment), unless it is labelled `lane:owner`; a head pushed after that approval goes back through Build's verify step.
 
 ## 2. Deploy
 
