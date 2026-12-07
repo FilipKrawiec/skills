@@ -2,6 +2,7 @@
 # session and a fresh reviewer session ($AGENT_CMD reads the prompt on stdin) to a PR marked ready, then enables squash auto-merge on it:
 # GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL on the slice, leaves the PR ready for the owner to merge.
 # VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
+# CHECK_CMD (optional, else the focused tests) is the implementer's gate where CI runs VERIFY_CMD; only REQUIRED_CHECKS=none runs it locally.
 # `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
 # A `.loop-pause` file in the working directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push
 # while that many open PRs have their $VERIFY_CHECK check queued or running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR
@@ -15,6 +16,7 @@ export REVIEWER_ARGS_OPUS := env('REVIEWER_ARGS_OPUS', '--model opus --effort me
 export VERIFY_CMD := env('VERIFY_CMD', '')
 export VERIFY_CHECK := env('VERIFY_CHECK', 'verify')
 export FIX_CMD := env('FIX_CMD', '')
+export CHECK_CMD := env('CHECK_CMD', '')
 export CAP_SECS := env('CAP_SECS', '3600')
 export GATED_PATHS_FILE := env('GATED_PATHS_FILE', '.agents/gated-paths')
 export OWNER_LABEL := env('OWNER_LABEL', 'lane:owner')
@@ -34,15 +36,13 @@ loop epic dry='':
     R=$(gh repo view --json nameWithOwner --jq .nameWithOwner); DEF=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
     REQUIRED_CHECKS=${REQUIRED_CHECKS:-}; REQ="${REQUIRED_CHECKS//none/} $(gh api "repos/$R/branches/$DEF/protection/required_status_checks" --jq '.contexts[]' 2>/dev/null | grep -v "^{") $(gh api "repos/$R/rules/branches/$DEF" --jq '.[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context' 2>/dev/null | grep -v "^{")" # protection, rulesets, config # an error body printed on stdout (HTTP 403/404) is not a check name
     export PUB=$(gh repo view --json visibility --jq '.visibility=="PUBLIC"') TRUST=" ${R%%/*} $TRUSTED_AUTHORS " # public repo: only these accounts' issues and verdicts count (#732)
-    trusted() { [[ $TRUST == *" $1 "* ]]; }
+    trusted() { [[ $TRUST == *" $1 "* ]]; }; local_gate() { [ -z "${REQ//[$' \n']/}" ] && [ "${REQUIRED_CHECKS:-}" = none ]; } # no CI: VERIFY_CMD is the gate, run here
     owner_approved() { local t; t=$(gh api "repos/$R/issues/$1/timeline" --paginate --jq '[.[]|select(.event=="labeled" and .label.name=="owner:approved" and ((" "+.actor.login+" ")|inside(env.TRUST)))|.created_at]|last // empty'); [ -n "$t" ] || return 1
       local ed; ed=$(gh api graphql -F o='{owner}' -F r='{repo}' -F n="$1" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(first:50){nodes{editor{login}createdAt}}}}}' --jq ".data.repository.issue.userContentEdits.nodes[]|select(.createdAt>\"$t\")|.editor.login") || return 1 # fail closed: an error body is not a list of editors
       for e in $ed; do trusted "$e" || return 1; done; }
-    reviewer_args() { # Opus for a path in the gated-paths file, else Sonnet
-      local f p
+    reviewer_args() { local f p # Opus for a path in the gated-paths file, else Sonnet
       for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do
-        [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_OPUS"; return; }; done; done
-      echo "$REVIEWER_ARGS_SONNET"; }
+        [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_OPUS"; return; }; done; done; echo "$REVIEWER_ARGS_SONNET"; }
     [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }
     COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }
     read -r BN BO < <(gh repo view --json projectsV2 --jq '.projectsV2.Nodes[0]|select(.)|"\(.number) \(.resourcePath|split("/")[2])"' 2>/dev/null) # the first linked board, if any
@@ -58,7 +58,7 @@ loop epic dry='':
       [ "$1" = reviewer ] && c='Loop contract (it overrides any brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
       { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\n%s\n' "$2" "$c"
         [ -n "$FIX_CMD" ] && printf 'Fix: run `%s` before the gate; never hand-edit formatting.\n' "$FIX_CMD"
-        printf 'Gate: `%s`. The loop pushes, opens the PR and posts the cost comment; you do not.\n' "$VERIFY_CMD"; } >"$TASK"; }
+        { local_gate && printf 'Gate: `%s`.' "$VERIFY_CMD" || printf 'Gate: %s; never run `%s` here: CI'"'"'s %s check runs it after the push.' "$([ -n "$CHECK_CMD" ] && echo "\`$CHECK_CMD\`" || echo 'the focused tests the change touches')" "$VERIFY_CMD" "$VERIFY_CHECK"; printf ' The loop pushes, opens the PR and posts the cost comment; you do not.\n'; }; } >"$TASK"; }
     run() { local pid dog rc c # role args: a fresh session in the worktree, stopped at CAP_SECS
       (cd "$WT" && exec $AGENT_CMD $2) <"$TASK" >"$OUT" 2>&1 & pid=$!
       (sleep "$CAP_SECS"; kill $pid) >/dev/null 2>&1 & dog=$!; wait $pid; rc=$?; pkill -P $dog 2>/dev/null; kill $dog 2>/dev/null
@@ -69,7 +69,7 @@ loop epic dry='':
     approved() { local tok # the verdict for this head
       read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ]; }
     checks() { local i b n=${CHECK_POLLS:-60} # a required check is watched; with none known only the $VERIFY_CHECK check counts, not every PR check
-      if [ -z "${REQ//[$' \n']/}" ]; then [ "${REQUIRED_CHECKS:-}" = none ] && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # REQUIRED_CHECKS=none: no CI, the local gate
+      if [ -z "${REQ//[$' \n']/}" ]; then local_gate && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # REQUIRED_CHECKS=none: no CI, the local gate
         for ((i=0; i<n; )); do b=$(gh pr checks "$PR" --json name,bucket --jq '.[]|select(.name==env.VERIFY_CHECK)|.bucket' 2>/dev/null | head -1)
           case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 1; fi
       for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done

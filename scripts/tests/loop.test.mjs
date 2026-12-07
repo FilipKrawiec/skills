@@ -262,6 +262,27 @@ test('a required check that registers only after the push is waited for, and the
   assert.equal(log().filter(l => l.startsWith('implementer')).length, 2, 'no fix round was spent on a check that had not registered yet');
 });
 
+test('with a required check, the implementer is told to run CHECK_CMD and never the verify command, which CI runs', t => {
+  const { run, prompt } = scratch(t, { requiredChecks: ['verify'] });
+  const r = run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', VERIFY_CMD: 'make verify', CHECK_CMD: 'make check' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const gate = prompt('implementer').split('\n').find(l => l.startsWith('Gate:'));
+  assert.match(gate, /`make check`/);
+  assert.match(gate, /never run `make verify`/);
+});
+
+test('with a required check and no CHECK_CMD, the implementer is told to run the focused tests', t => {
+  const { run, prompt } = scratch(t, { requiredChecks: ['verify'] });
+  assert.equal(run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', VERIFY_CMD: 'make verify' }).status, 0);
+  assert.match(prompt('implementer'), /^Gate: the focused tests the change touches; never run `make verify`/m);
+});
+
+test('with no CI (REQUIRED_CHECKS=none) the verify command stays the implementer\'s gate', t => {
+  const { run, prompt } = scratch(t);
+  assert.equal(run(['100'], { VERIFY_CMD: 'true', CHECK_CMD: 'make check' }).status, 0);
+  assert.match(prompt('implementer'), /^Gate: `true`\./m);
+});
+
 test('a required check that never registers leaves the PR unready and labelled', t => {
   const { run, gh } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1000 });
   assert.notEqual(run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);

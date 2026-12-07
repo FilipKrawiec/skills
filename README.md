@@ -123,6 +123,7 @@ Then import the recipe into your `justfile` and run it:
 echo "import '$LIB/plugins/common/workflow/loop/loop.just'" >> justfile
 export VERIFY_CMD='<verify command>'            # required: the loop stops with a message when unset
 export FIX_CMD='<fix command>'                  # optional: run before the gate
+export CHECK_CMD='<check command>'              # optional: the implementer's local check; where CI runs VERIFY_CMD it never runs it locally
 export AGENT_CMD='claude -p'                    # default; any command that reads the prompt on stdin, for example 'codex exec'
 export IMPLEMENTER_ARGS='--model sonnet --effort medium --max-budget-usd 5 --output-format json --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(just:*)'   # role arguments, passed to AGENT_CMD; a headless session cannot ask, so allow the tools it needs
 export REVIEWER_ARGS_SONNET='--model sonnet --effort medium --max-budget-usd 3 --output-format json --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(gh:*),Bash(just:*)'
@@ -169,7 +170,7 @@ Generated manifests target the Claude Code plugin format; validate loading and e
 just verify           # validate the manifests, the catalog and the one plugin version
 ```
 
-Use focused checks while editing and run the final gate once. `just verify` validates the manifests and their one version, and `just release` cuts a release, with no build step. Model choice, scheduling, credentials, claims and native quality/deployment tools belong to the host or consuming project.
+Use focused checks while editing, then push: CI's `verify` check runs the gate. `just verify` validates the manifests and their one version, and `just release` cuts a release, with no build step. Model choice, scheduling, credentials, claims and native quality/deployment tools belong to the host or consuming project.
 
 Lanes record implementation authorization, milestones group deliverable outcomes, and types classify work. Temporary waiting reasons do not erase authorization. Parallel implementation requires enforced claims, one run per issue; shared files never block, the later PR resolves conflicts.
 
