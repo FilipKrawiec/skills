@@ -6,6 +6,8 @@
 # A `.loop-pause` file in the working directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push
 # while that many open PRs have their $VERIFY_CHECK check queued or running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR
 # a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in review; the repository's queue promotes it.
+# QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR so and lets it promote in order: it runs
+# before each slice, on approval and, after the last slice, every POLL_SECS until no PR is ready or queued, .loop-pause appears or DRAIN_SECS pass.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
@@ -21,6 +23,8 @@ export AUTO_MERGE := env('AUTO_MERGE', '1')
 export MAX_IN_CI := env('MAX_IN_CI', '0')
 export MAX_IN_REVIEW := env('MAX_IN_REVIEW', '0')
 export QUEUE_LABEL := env('QUEUE_LABEL', 'review:queued')
+export QUEUE_CMD := env('QUEUE_CMD', '')
+export DRAIN_SECS := env('DRAIN_SECS', '3600')
 
 loop epic dry='':
     #!/usr/bin/env bash
@@ -75,13 +79,17 @@ loop epic dry='':
       [ "${MAX_IN_CI:-0}" -gt 0 ] 2>/dev/null || return 0
       while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; sleep "${POLL_SECS:-5}"; done; }
     in_review() { gh pr list --state open --limit 200 --json number,isDraft --jq "if any(.[]; .number==$PR and (.isDraft|not)) then \"ready\" else [.[]|select((.isDraft|not) and .number!=$PR)]|length end" 2>/dev/null || echo unknown; }
-    queued() { local c # MAX_IN_REVIEW > 0: an approved draft stays one while that many other PRs are in review; an unreadable count queues it (fail closed)
-      [ "${MAX_IN_REVIEW:-0}" -gt 0 ] 2>/dev/null || return 1; c=$(in_review); [ "$c" = ready ] && return 1
-      case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -ge "$MAX_IN_REVIEW" ] || return 1;; esac
+    queue() { [ -z "$QUEUE_CMD" ] || bash -c "$QUEUE_CMD" || say "queue: QUEUE_CMD failed (exit $?)"; } # in the project directory, as this gh identity; a failure is only logged
+    queued() { local c='' w='until the queue command marks it ready in turn' # QUEUE_CMD, or MAX_IN_REVIEW > 0 with that many other PRs in review: the approved PR stays a draft; an unreadable count queues it (fail closed)
+      if [ -z "$QUEUE_CMD" ]; then [ "${MAX_IN_REVIEW:-0}" -gt 0 ] 2>/dev/null || return 1; c=$(in_review); [ "$c" = ready ] && return 1
+        case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -ge "$MAX_IN_REVIEW" ] || return 1;; esac; w="while other PRs are in review ($c; MAX_IN_REVIEW=$MAX_IN_REVIEW)"; fi
       gh label create "$QUEUE_LABEL" >/dev/null 2>&1; card Review
       gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
-      gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL while other PRs are in review ($c; MAX_IN_REVIEW=$MAX_IN_REVIEW)." >/dev/null
-      say "reviewer approved ${1:0:8}; PR #$PR is queued behind $c PRs in review"; }
+      gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL $w." >/dev/null
+      say "reviewer approved ${1:0:8}; PR #$PR is queued${c:+ behind $c PRs in review}"; queue; }
+    drain() { local c end=$((SECONDS+DRAIN_SECS)) # QUEUE_CMD, after the last slice: until no open PR is ready or labelled QUEUE_LABEL
+      [ -n "$QUEUE_CMD" ] || return 0; while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,isDraft,labels --jq '[.[]|select((.isDraft|not) or any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
+        [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still ready or queued after DRAIN_SECS=$DRAIN_SECS"; return; }; sleep "${POLL_SECS:-5}"; done; }
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
       if [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; then say "PR #$PR waits for the owner to merge"
       elif gh pr merge "$PR" --auto --squash --match-head-commit "$1" >/dev/null; then say "auto-merge enabled on PR #$PR at ${1:0:8}"
@@ -92,7 +100,7 @@ loop epic dry='':
       n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && base=loop/$b || ok=0; done
         [ $ok = 1 ] && { n=$s; break; }; done
-      [ -z "$n" ] && break; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
+      [ -z "$n" ] && break; queue; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
       git fetch -q origin || exit 1 # resume: an existing worktree, local branch or pushed branch is reused, and so is its PR
       if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
       else git show-ref -q --verify "refs/remotes/origin/$BR" && src=origin/$BR; git worktree add -q -b "$BR" "$WT" "$src" || exit 1; fi
@@ -110,4 +118,4 @@ loop epic dry='':
           fb="$iss"$'\n\n'"Fix every finding, Nits included:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done
-    for s in $slices; do [ -n "${DONE[$s]:-}" ] || echo "not delivered: #$s"; done; exit 0
+    drain; for s in $slices; do [ -n "${DONE[$s]:-}" ] || echo "not delivered: #$s"; done; exit 0
