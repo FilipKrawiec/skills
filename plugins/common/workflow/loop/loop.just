@@ -74,11 +74,13 @@ loop epic dry='':
     ci_slot() { local c w='' # MAX_IN_CI > 0: wait until fewer than MAX_IN_CI open PRs have the $VERIFY_CHECK check queued or running
       [ "${MAX_IN_CI:-0}" -gt 0 ] 2>/dev/null || return 0
       while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; sleep "${POLL_SECS:-5}"; done; }
-    in_review() { gh pr list --state open --limit 200 --json number,isDraft --jq "[.[]|select((.isDraft|not) and .number!=$PR)]|length" 2>/dev/null || echo 0; }
-    queued() { local c # MAX_IN_REVIEW > 0: an approved PR stays a draft while that many other PRs are in review (open, not drafts)
-      [ "${MAX_IN_REVIEW:-0}" -gt 0 ] 2>/dev/null || return 1; c=$(in_review); [ "${c:-0}" -ge "$MAX_IN_REVIEW" ] || return 1
-      gh label create "$QUEUE_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null
-      gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL while $c other PRs are in review (MAX_IN_REVIEW=$MAX_IN_REVIEW)." >/dev/null
+    in_review() { gh pr list --state open --limit 200 --json number,isDraft --jq "if any(.[]; .number==$PR and (.isDraft|not)) then \"ready\" else [.[]|select((.isDraft|not) and .number!=$PR)]|length end" 2>/dev/null || echo unknown; }
+    queued() { local c # MAX_IN_REVIEW > 0: an approved draft stays one while that many other PRs are in review; an unreadable count queues it (fail closed)
+      [ "${MAX_IN_REVIEW:-0}" -gt 0 ] 2>/dev/null || return 1; c=$(in_review); [ "$c" = ready ] && return 1
+      case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -ge "$MAX_IN_REVIEW" ] || return 1;; esac
+      gh label create "$QUEUE_LABEL" >/dev/null 2>&1; card Review
+      gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
+      gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL while other PRs are in review ($c; MAX_IN_REVIEW=$MAX_IN_REVIEW)." >/dev/null
       say "reviewer approved ${1:0:8}; PR #$PR is queued behind $c PRs in review"; }
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
       if [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; then say "PR #$PR waits for the owner to merge"
