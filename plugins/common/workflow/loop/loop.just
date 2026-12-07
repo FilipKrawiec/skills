@@ -6,7 +6,7 @@
 # A `.loop-pause` file in the working directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push
 # while that many open PRs have their $VERIFY_CHECK check queued or running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR
 # a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in review; the repository's queue promotes it.
-# QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR so and lets it promote in order: it runs
+# QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR and lets it promote them in order: it runs
 # before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
@@ -83,15 +83,17 @@ loop epic dry='':
     queued() { local c='' w='until the queue command marks it ready in turn' # QUEUE_CMD, or MAX_IN_REVIEW > 0 with that many other PRs in review: the approved PR stays a draft; an unreadable count queues it (fail closed)
       if [ -z "$QUEUE_CMD" ]; then [ "${MAX_IN_REVIEW:-0}" -gt 0 ] 2>/dev/null || return 1; c=$(in_review); [ "$c" = ready ] && return 1
         case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -ge "$MAX_IN_REVIEW" ] || return 1;; esac; w="while other PRs are in review ($c; MAX_IN_REVIEW=$MAX_IN_REVIEW)"; fi
+      [ -n "$QUEUE_CMD" ] && owner_lane && { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null || { say "PR #$PR stays a draft: it could not be labelled $OWNER_LABEL, so it is not queued"; return 0; }; } # the queue never merges it
       gh label create "$QUEUE_LABEL" >/dev/null 2>&1; card Review
       gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
       gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL $w." >/dev/null
       say "reviewer approved ${1:0:8}; PR #$PR is queued${c:+ behind $c PRs in review}"; queue; }
-    drain() { local c end=$((SECONDS+DRAIN_SECS)) # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
-      [ -n "$QUEUE_CMD" ] || return 0; while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
+    drain() { local c end # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
+      [ -n "$QUEUE_CMD" ] || return 0; end=$((SECONDS+DRAIN_SECS)); while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
         [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still queued after DRAIN_SECS=$DRAIN_SECS"; return; }; sleep "${POLL_SECS:-5}"; done; }
+    owner_lane() { [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; } # it waits for the owner's merge
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
-      if [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; then say "PR #$PR waits for the owner to merge"
+      if owner_lane; then say "PR #$PR waits for the owner to merge"
       elif gh pr merge "$PR" --auto --squash --match-head-commit "$1" >/dev/null; then say "auto-merge enabled on PR #$PR at ${1:0:8}"
       else say "auto-merge refused on PR #$PR; it waits for the owner"; fi; }
     slices=''; DONE=(); for s in $(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|"\(.number):\(.user.login)"'); do

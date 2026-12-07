@@ -78,14 +78,14 @@ esac
 if [ -n "$FAKE_JSON" ]; then printf '%s\\n' "$FAKE_JSON"; elif [ -n "$FAKE_TEXT" ]; then echo "$FAKE_TEXT"; elif [ -z "$FAKE_SILENT" ]; then echo "cost: 0.25"; fi
 `;
 
-// A project queue command: the PR in review merges (its auto-merge completes) unless it waits for the owner; with none left in review, the approved review:queued draft that has waited longest is marked ready.
+// A project queue command: the PR in review merges (its auto-merge completes) unless it waits for the owner; with none left in review, the approved review:queued draft that has waited longest is marked ready and loses that label.
 const FAKE_QUEUE = `#!/usr/bin/env node
 const fs = require('fs'); const file = process.env.GH_STATE; const s = JSON.parse(fs.readFileSync(file, 'utf8'));
 const ev = e => (s.events = s.events || []).push(e);
 s.queueRuns = (s.queueRuns || 0) + 1; s.queueCwd = process.cwd();
 for (const p of s.prs) if (p.ready && !p.merged && !p.labels.includes('lane:owner')) { p.merged = true; ev('merged ' + p.number); }
 const next = s.prs.some(p => p.ready && !p.merged) ? undefined : s.prs.filter(p => !p.ready && p.labels.includes('review:queued') && p.comments.some(c => /^Approved head: [0-9a-f]{40}/.test(c.body))).sort((x, y) => x.number - y.number)[0];
-if (next) { next.ready = true; ev('promoted ' + next.number); }
+if (next) { next.ready = true; next.labels = next.labels.filter(l => l !== 'review:queued'); ev('promoted ' + next.number); }
 fs.writeFileSync(file, JSON.stringify(s));
 `;
 
@@ -503,9 +503,8 @@ test('QUEUE_CMD: an approved PR stays a draft labelled review:queued with its ap
   const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const s = gh();
-  assert.deepEqual(s.events, ['promoted 250', 'created 303', 'merged 250', 'promoted 251', 'merged 251', 'promoted 303', 'merged 303'], 'the loop never moves its PR ahead of older drafts, and the drain runs until the queue is empty');
+  assert.deepEqual(s.events, ['promoted 250', 'created 303', 'merged 250', 'promoted 251', 'merged 251', 'promoted 303'], 'the loop never moves its PR ahead of older drafts, and the drain runs until no draft is queued');
   const p = s.prs.find(x => x.number === 303);
-  assert.deepEqual(p.labels, ['review:queued']);
   assert.match(p.comments.find(c => c.body.startsWith('Approved head:')).body, /^Approved head: [0-9a-f]{40}\./);
   assert.equal(s.merges, undefined, 'the queue command, not the loop, enables auto-merge');
   assert.equal(realpathSync(s.queueCwd), realpathSync(work));
@@ -540,6 +539,23 @@ test('the QUEUE_CMD drain ends at once when no PR is queued, though a lane:owner
   assert.equal(gh().queueRuns, 1, 'one queue run finds nothing to promote');
   assert.doesNotMatch(r.stdout, /still/);
   assert.equal(gh().prs[0].merged, undefined, 'the owner-lane PR waits for the owner');
+});
+
+test('QUEUE_CMD: an owner-lane slice, or an AUTO_MERGE=0 run, is labelled lane:owner, so the queue promotes it but never merges it', t => {
+  const lane = { subIssues: [201], issues: { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'lane:owner' }] } } };
+  for (const [state, extra] of [[lane, {}], [{ subIssues: [201] }, { AUTO_MERGE: '0' }]]) {
+    const { run, gh } = scratch(t, state);
+    const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0', DRAIN_SECS: '5', ...extra }, { timeout: 30000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(gh().events, ['created 301', 'promoted 301'], JSON.stringify(extra));
+    assert.deepEqual(gh().prs[0].labels, ['lane:owner']);
+  }
+});
+
+test('without QUEUE_CMD a DRAIN_SECS that is not a number does not fail the run', t => {
+  const { run } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { DRAIN_SECS: '1h' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
 test('a failing QUEUE_CMD is logged, not fatal: every slice is still delivered as a queued draft', t => {
