@@ -170,7 +170,7 @@ Generated manifests target the Claude Code plugin format; validate loading and e
 just verify           # validate the manifests, the catalog and the one plugin version
 ```
 
-Use focused checks while editing and run the final gate once. `just verify` validates the manifests and their one version, and `just release` cuts a release, with no build step. Model choice, scheduling, credentials, claims and native quality/deployment tools belong to the host or consuming project.
+Use focused checks while editing, then push: CI's `verify` check runs the gate. `just verify` validates the manifests and their one version, and `just release` cuts a release, with no build step. Model choice, scheduling, credentials, claims and native quality/deployment tools belong to the host or consuming project.
 
 Lanes record implementation authorization, milestones group deliverable outcomes, and types classify work. Temporary waiting reasons do not erase authorization. Parallel implementation requires enforced claims, one run per issue; shared files never block, the later PR resolves conflicts.
 
