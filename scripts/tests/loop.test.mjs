@@ -41,6 +41,7 @@ else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1]
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
+else if (c1 === 'pr' && c2 === 'list' && (flag('--json') || '').includes('isDraft')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || []); }
 else if (c1 === 'pr' && c2 === 'list' && !flag('--head')) { const k = (s.inCi || []).length ? s.inCi.shift() : 0; s.ciPolls = (s.ciPolls || 0) + 1; save(); out(Array.from({ length: k }, (_, i) => ({ number: 900 + i, statusCheckRollup: [{ name: 'lint', status: 'IN_PROGRESS' }, { name: 'verify', status: i % 2 ? 'QUEUED' : 'IN_PROGRESS' }] })).concat([{ number: 999, statusCheckRollup: [{ name: 'verify', status: 'COMPLETED' }] }])); }
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
@@ -429,6 +430,50 @@ test('MAX_IN_CI holds each push while that many open PRs have the verify check q
   assert.match(r.stdout, /waiting: 2 PRs in CI \(MAX_IN_CI=2\)/);
   assert.equal(r.stdout.match(/waiting:/g).length, 1, 'the wait is reported once');
   assert.equal(gh().ciPolls, 3, 'it pushes once a slot is free');
+  assert.deepEqual(gh().prs.map(p => p.ready), [true]);
+});
+
+test('MAX_IN_REVIEW leaves an approved PR a labelled draft with its approved head while another PR is in review', t => {
+  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 301, isDraft: true }, { number: 500, isDraft: false }, { number: 501, isDraft: true }] });
+  const r = run(['100'], { MAX_IN_REVIEW: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const [p] = gh().prs;
+  assert.equal(p.ready, false, 'it stays a draft');
+  assert.deepEqual(p.labels, ['review:queued']);
+  assert.equal(gh().merges, undefined, 'no auto-merge on a draft');
+  assert.match(p.comments.find(c => c.body.startsWith('Approved head:')).body, /^Approved head: [0-9a-f]{40}\. .*other PRs are in review \(1; MAX_IN_REVIEW=1\)/);
+  assert.match(r.stdout, /PR #301 is queued behind 1 PRs in review/);
+});
+
+test('MAX_IN_REVIEW marks the PR ready with auto-merge when no other PR is in review', t => {
+  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 301, isDraft: true }, { number: 501, isDraft: true }] });
+  const r = run(['100'], { MAX_IN_REVIEW: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[true, []]]);
+  assert.deepEqual(gh().merges.map(m => m.pr), [301]);
+});
+
+test('MAX_IN_REVIEW fails closed: a count it cannot read leaves the PR a queued draft', t => {
+  const { run, gh } = scratch(t, { subIssues: [201], inReviewFails: true });
+  const r = run(['100'], { MAX_IN_REVIEW: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[false, ['review:queued']]]);
+  assert.equal(gh().merges, undefined);
+});
+
+test('MAX_IN_REVIEW leaves a resumed PR that is already ready in review, with auto-merge', t => {
+  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 301, isDraft: false }, { number: 500, isDraft: false }] });
+  const r = run(['100'], { MAX_IN_REVIEW: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => p.labels), [[]]);
+  assert.deepEqual(gh().merges.map(m => m.pr), [301]);
+});
+
+test('MAX_IN_REVIEW defaults to off: the loop never counts PRs in review', t => {
+  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 500, isDraft: false }] });
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().reviewPolls, undefined);
   assert.deepEqual(gh().prs.map(p => p.ready), [true]);
 });
 

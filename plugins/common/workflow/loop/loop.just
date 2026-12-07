@@ -4,7 +4,8 @@
 # VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
 # `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
 # A `.loop-pause` file in the working directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push
-# while that many open PRs have their $VERIFY_CHECK check queued or running.
+# while that many open PRs have their $VERIFY_CHECK check queued or running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR
+# a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in review; the repository's queue promotes it.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
@@ -18,6 +19,8 @@ export OWNER_LABEL := env('OWNER_LABEL', 'lane:owner')
 export TRUSTED_AUTHORS := env('TRUSTED_AUTHORS', '')
 export AUTO_MERGE := env('AUTO_MERGE', '1')
 export MAX_IN_CI := env('MAX_IN_CI', '0')
+export MAX_IN_REVIEW := env('MAX_IN_REVIEW', '0')
+export QUEUE_LABEL := env('QUEUE_LABEL', 'review:queued')
 
 loop epic dry='':
     #!/usr/bin/env bash
@@ -71,6 +74,14 @@ loop epic dry='':
     ci_slot() { local c w='' # MAX_IN_CI > 0: wait until fewer than MAX_IN_CI open PRs have the $VERIFY_CHECK check queued or running
       [ "${MAX_IN_CI:-0}" -gt 0 ] 2>/dev/null || return 0
       while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; sleep "${POLL_SECS:-5}"; done; }
+    in_review() { gh pr list --state open --limit 200 --json number,isDraft --jq "if any(.[]; .number==$PR and (.isDraft|not)) then \"ready\" else [.[]|select((.isDraft|not) and .number!=$PR)]|length end" 2>/dev/null || echo unknown; }
+    queued() { local c # MAX_IN_REVIEW > 0: an approved draft stays one while that many other PRs are in review; an unreadable count queues it (fail closed)
+      [ "${MAX_IN_REVIEW:-0}" -gt 0 ] 2>/dev/null || return 1; c=$(in_review); [ "$c" = ready ] && return 1
+      case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -ge "$MAX_IN_REVIEW" ] || return 1;; esac
+      gh label create "$QUEUE_LABEL" >/dev/null 2>&1; card Review
+      gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
+      gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL while other PRs are in review ($c; MAX_IN_REVIEW=$MAX_IN_REVIEW)." >/dev/null
+      say "reviewer approved ${1:0:8}; PR #$PR is queued behind $c PRs in review"; }
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
       if [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; then say "PR #$PR waits for the owner to merge"
       elif gh pr merge "$PR" --auto --squash --match-head-commit "$1" >/dev/null; then say "auto-merge enabled on PR #$PR at ${1:0:8}"
@@ -95,7 +106,7 @@ loop epic dry='':
         post; checks && say "round $round: required check passed on ${head:0:8}" || { say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1; }
         if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
           args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post
-          approved "$head" && checks && { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; DONE[$n]=1; break; }
+          approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }
           fb="$iss"$'\n\n'"Fix every finding, Nits included:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done
