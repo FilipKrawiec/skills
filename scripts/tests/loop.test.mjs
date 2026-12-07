@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -41,17 +41,17 @@ else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1]
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
-else if (c1 === 'pr' && c2 === 'list' && (flag('--json') || '').includes('isDraft')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || []); }
+else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, labels: p.labels.map(name => ({ name })) }))); }
 else if (c1 === 'pr' && c2 === 'list' && !flag('--head')) { const k = (s.inCi || []).length ? s.inCi.shift() : 0; s.ciPolls = (s.ciPolls || 0) + 1; save(); out(Array.from({ length: k }, (_, i) => ({ number: 900 + i, statusCheckRollup: [{ name: 'lint', status: 'IN_PROGRESS' }, { name: 'verify', status: i % 2 ? 'QUEUED' : 'IN_PROGRESS' }] })).concat([{ number: 999, statusCheckRollup: [{ name: 'verify', status: 'COMPLETED' }] }])); }
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
-else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); save(); console.log('https://example.test/o/r/pull/' + p.number); }
+else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); (s.events = s.events || []).push('created ' + p.number); save(); console.log('https://example.test/o/r/pull/' + p.number); }
 else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
 else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) || (a.includes('--required') && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass') }))); } else process.exit(s.checksFail ? 1 : 0); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
 else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
-else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; save(); }
+else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; (s.events = s.events || []).push('ready ' + pos[2]); save(); }
 else { s.unexpected = (s.unexpected || []).concat([a.join(' ')]); save(); process.exit(1); }
 `;
 
@@ -78,6 +78,17 @@ esac
 if [ -n "$FAKE_JSON" ]; then printf '%s\\n' "$FAKE_JSON"; elif [ -n "$FAKE_TEXT" ]; then echo "$FAKE_TEXT"; elif [ -z "$FAKE_SILENT" ]; then echo "cost: 0.25"; fi
 `;
 
+// A project queue command: the PR in review merges (its auto-merge completes) unless it waits for the owner; with none left in review, the approved review:queued draft that has waited longest is marked ready and loses that label.
+const FAKE_QUEUE = `#!/usr/bin/env node
+const fs = require('fs'); const file = process.env.GH_STATE; const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+const ev = e => (s.events = s.events || []).push(e);
+s.queueRuns = (s.queueRuns || 0) + 1; s.queueCwd = process.cwd();
+for (const p of s.prs) if (p.ready && !p.merged && !p.labels.includes('lane:owner')) { p.merged = true; ev('merged ' + p.number); }
+const next = s.prs.some(p => p.ready && !p.merged) ? undefined : s.prs.filter(p => !p.ready && p.labels.includes('review:queued') && p.comments.some(c => /^Approved head: [0-9a-f]{40}/.test(c.body))).sort((x, y) => x.number - y.number)[0];
+if (next) { next.ready = true; next.labels = next.labels.filter(l => l !== 'review:queued'); ev('promoted ' + next.number); }
+fs.writeFileSync(file, JSON.stringify(s));
+`;
+
 function git(cwd, ...args) {
   const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
@@ -97,13 +108,14 @@ function scratch(t, state = {}) {
   mkdirSync(bin);
   writeFileSync(join(bin, 'gh'), FAKE_GH, { mode: 0o755 });
   writeFileSync(join(bin, 'fake-agent'), FAKE_AGENT, { mode: 0o755 });
+  writeFileSync(join(bin, 'fake-queue'), FAKE_QUEUE, { mode: 0o755 });
   const file = join(root, 'gh-state.json');
   const issue = (number, title) => ({ number, title, body: `Do ${title}`, state: 'open' });
   const initial = { issues: { 100: issue(100, 'epic'), 201: issue(201, 'first'), 202: issue(202, 'second') }, subIssues: [201, 202], blockedBy: { 202: [201] }, prs: [], requiredChecks: [], checksFail: false, ...state };
   writeFileSync(file, JSON.stringify(initial));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none' };
   delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
-  const run = (args = ['100'], extra = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: { ...env, ...extra }, encoding: 'utf8' });
+  const run = (args = ['100'], extra = {}, opts = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: { ...env, ...extra }, encoding: 'utf8', ...opts });
   const gh = () => JSON.parse(readFileSync(file, 'utf8'));
   const prompt = role => readFileSync(`${env.AGENT_LOG}.${role}-prompt`, 'utf8');
   const log = () => (existsSync(env.AGENT_LOG) ? readFileSync(env.AGENT_LOG, 'utf8').trim().split('\n') : []);
@@ -482,4 +494,85 @@ test('MAX_IN_CI defaults to off: the loop never counts PRs in CI', t => {
   const r = run();
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(gh().ciPolls, undefined);
+});
+
+const queuedDraft = number => ({ number, head: `other-${number}`, labels: ['review:queued'], comments: [{ body: `Approved head: ${'a'.repeat(40)}.`, author: 'solo' }], files: [], ready: false });
+
+test('QUEUE_CMD: an approved PR stays a draft labelled review:queued with its approved head, and the queue command, run in the project directory, promotes it behind the drafts that waited longer', t => {
+  const { work, run, gh } = scratch(t, { subIssues: [201], prs: [queuedDraft(250), queuedDraft(251)] });
+  const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const s = gh();
+  assert.deepEqual(s.events, ['promoted 250', 'created 303', 'merged 250', 'promoted 251', 'merged 251', 'promoted 303'], 'the loop never moves its PR ahead of older drafts, and the drain runs until no draft is queued');
+  const p = s.prs.find(x => x.number === 303);
+  assert.match(p.comments.find(c => c.body.startsWith('Approved head:')).body, /^Approved head: [0-9a-f]{40}\./);
+  assert.equal(s.merges, undefined, 'the queue command, not the loop, enables auto-merge');
+  assert.equal(realpathSync(s.queueCwd), realpathSync(work));
+});
+
+test('QUEUE_CMD runs before each slice, so a merge frees the slot for the next slice\'s PR', t => {
+  const { run, gh } = scratch(t);
+  const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().events, ['created 301', 'promoted 301', 'merged 301', 'created 302', 'promoted 302', 'merged 302']);
+});
+
+test('after the last slice the QUEUE_CMD drain stops when .loop-pause appears', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { QUEUE_CMD: 'fake-queue; [ "$(jq .queueRuns "$GH_STATE")" -lt 2 ] || touch .loop-pause', POLL_SECS: '0', DRAIN_SECS: '2' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().events, ['created 301', 'promoted 301'], 'PR #301 is left in review');
+});
+
+test('the QUEUE_CMD drain gives up after DRAIN_SECS while a PR is still queued', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { QUEUE_CMD: 'true', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /queue: 1 PRs still queued after DRAIN_SECS=1/);
+  assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[false, ['review:queued']]]);
+});
+
+test('the QUEUE_CMD drain ends at once when no PR is queued, though a lane:owner PR is still ready', t => {
+  const { run, gh } = scratch(t, { subIssues: [], prs: [{ number: 250, head: 'other-250', labels: ['lane:owner'], comments: [], files: [], ready: true }] });
+  const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0', DRAIN_SECS: '5' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().queueRuns, 1, 'one queue run finds nothing to promote');
+  assert.doesNotMatch(r.stdout, /still/);
+  assert.equal(gh().prs[0].merged, undefined, 'the owner-lane PR waits for the owner');
+});
+
+test('QUEUE_CMD: an owner-lane slice, or an AUTO_MERGE=0 run, is labelled lane:owner, so the queue promotes it but never merges it', t => {
+  const lane = { subIssues: [201], issues: { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'lane:owner' }] } } };
+  for (const [state, extra] of [[lane, {}], [{ subIssues: [201] }, { AUTO_MERGE: '0' }]]) {
+    const { run, gh } = scratch(t, state);
+    const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0', DRAIN_SECS: '5', ...extra }, { timeout: 30000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(gh().events, ['created 301', 'promoted 301'], JSON.stringify(extra));
+    assert.deepEqual(gh().prs[0].labels, ['lane:owner']);
+  }
+});
+
+test('without QUEUE_CMD a DRAIN_SECS that is not a number does not fail the run', t => {
+  const { run } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { DRAIN_SECS: '1h' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
+test('a failing QUEUE_CMD is logged, not fatal: every slice is still delivered as a queued draft', t => {
+  const { run, gh, log } = scratch(t);
+  const r = run(['100'], { QUEUE_CMD: 'exit 3', DRAIN_SECS: '0' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /queue: QUEUE_CMD failed \(exit 3\)/);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 2);
+  assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[false, ['review:queued']], [false, ['review:queued']]]);
+  assert.equal(gh().merges, undefined);
+});
+
+test('QUEUE_CMD defaults to off: the loop marks its PR ready itself and never lists the queue', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().events, ['created 301', 'ready 301']);
+  assert.deepEqual(gh().merges.map(m => m.pr), [301]);
+  assert.equal(gh().reviewPolls, undefined);
 });
