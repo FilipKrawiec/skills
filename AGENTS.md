@@ -44,7 +44,7 @@ The owner is asked to act at three gates only: production release (exact product
 ## Issues and PRs
 
 - Search open issues and those closed in the last 30 days before creating one; comment on a match instead of filing a duplicate.
-- Every PR delivers an issue; work with no issue gets one first. Use `Closes #<N>` when the PR completes the issue's bounded outcome, and `Part of #<N>` for an earlier PR of the same outcome or a milestone issue that stays open through production acceptance. One outcome needing several PRs stays one issue (`Part of #<N>`, then `Closes #<N>`); split only separate outcomes.
+- Every PR closes an issue of its own; work with no issue gets one first. The body starts with `Closes #<N>`: a board links a PR only by a closing keyword. An earlier PR of a larger outcome, or one under a milestone issue that stays open through production acceptance, closes a sub-issue for its part and adds `Part of #<N>`; the last PR of the outcome closes it. Split only separate outcomes.
 - Commit changes within the issue's scope packet.
 - Production requires the owner's approval of the demonstrated artifact and configuration, not merely a merge. Hold stable publication until native promotion controls exist.
 
