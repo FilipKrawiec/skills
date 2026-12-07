@@ -7,7 +7,7 @@
 # while that many open PRs have their $VERIFY_CHECK check queued or running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR
 # a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in review; the repository's queue promotes it.
 # QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR so and lets it promote in order: it runs
-# before each slice, on approval and, after the last slice, every POLL_SECS until no PR is ready or queued, .loop-pause appears or DRAIN_SECS pass.
+# before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
@@ -87,9 +87,9 @@ loop epic dry='':
       gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
       gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL $w." >/dev/null
       say "reviewer approved ${1:0:8}; PR #$PR is queued${c:+ behind $c PRs in review}"; queue; }
-    drain() { local c end=$((SECONDS+DRAIN_SECS)) # QUEUE_CMD, after the last slice: until no open PR is ready or labelled QUEUE_LABEL
-      [ -n "$QUEUE_CMD" ] || return 0; while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,isDraft,labels --jq '[.[]|select((.isDraft|not) or any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
-        [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still ready or queued after DRAIN_SECS=$DRAIN_SECS"; return; }; sleep "${POLL_SECS:-5}"; done; }
+    drain() { local c end=$((SECONDS+DRAIN_SECS)) # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
+      [ -n "$QUEUE_CMD" ] || return 0; while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
+        [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still queued after DRAIN_SECS=$DRAIN_SECS"; return; }; sleep "${POLL_SECS:-5}"; done; }
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
       if [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; then say "PR #$PR waits for the owner to merge"
       elif gh pr merge "$PR" --auto --squash --match-head-commit "$1" >/dev/null; then say "auto-merge enabled on PR #$PR at ${1:0:8}"
