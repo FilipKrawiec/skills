@@ -2,6 +2,8 @@
 # session and a fresh reviewer session ($AGENT_CMD reads the prompt on stdin) to a PR marked ready, then enables squash auto-merge on it:
 # GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL on the slice, leaves the PR ready for the owner to merge.
 # VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
+# Where a required check runs VERIFY_CMD in CI, the implementer never runs it: its gate is CHECK_CMD (the project's local check command,
+# optional) or the focused tests the change touches. Only REQUIRED_CHECKS=none, no CI, makes VERIFY_CMD the local gate.
 # `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
 # A `.loop-pause` file in the working directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push
 # while that many open PRs have their $VERIFY_CHECK check queued or running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR
@@ -15,6 +17,7 @@ export REVIEWER_ARGS_OPUS := env('REVIEWER_ARGS_OPUS', '--model opus --effort me
 export VERIFY_CMD := env('VERIFY_CMD', '')
 export VERIFY_CHECK := env('VERIFY_CHECK', 'verify')
 export FIX_CMD := env('FIX_CMD', '')
+export CHECK_CMD := env('CHECK_CMD', '')
 export CAP_SECS := env('CAP_SECS', '3600')
 export GATED_PATHS_FILE := env('GATED_PATHS_FILE', '.agents/gated-paths')
 export OWNER_LABEL := env('OWNER_LABEL', 'lane:owner')
@@ -58,7 +61,9 @@ loop epic dry='':
       [ "$1" = reviewer ] && c='Loop contract (it overrides any brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
       { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\n%s\n' "$2" "$c"
         [ -n "$FIX_CMD" ] && printf 'Fix: run `%s` before the gate; never hand-edit formatting.\n' "$FIX_CMD"
-        printf 'Gate: `%s`. The loop pushes, opens the PR and posts the cost comment; you do not.\n' "$VERIFY_CMD"; } >"$TASK"; }
+        local_gate && printf 'Gate: `%s`.' "$VERIFY_CMD" || printf 'Gate: %s; never run `%s` here: CI'"'"'s %s check runs it after the push.' "$([ -n "$CHECK_CMD" ] && echo "\`$CHECK_CMD\`" || echo 'the focused tests the change touches')" "$VERIFY_CMD" "$VERIFY_CHECK"
+        printf ' The loop pushes, opens the PR and posts the cost comment; you do not.\n'; } >"$TASK"; }
+    local_gate() { [ -z "${REQ//[$' \n']/}" ] && [ "${REQUIRED_CHECKS:-}" = none ]; } # no CI: VERIFY_CMD is the gate, run here
     run() { local pid dog rc c # role args: a fresh session in the worktree, stopped at CAP_SECS
       (cd "$WT" && exec $AGENT_CMD $2) <"$TASK" >"$OUT" 2>&1 & pid=$!
       (sleep "$CAP_SECS"; kill $pid) >/dev/null 2>&1 & dog=$!; wait $pid; rc=$?; pkill -P $dog 2>/dev/null; kill $dog 2>/dev/null
@@ -69,7 +74,7 @@ loop epic dry='':
     approved() { local tok # the verdict for this head
       read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ]; }
     checks() { local i b n=${CHECK_POLLS:-60} # a required check is watched; with none known only the $VERIFY_CHECK check counts, not every PR check
-      if [ -z "${REQ//[$' \n']/}" ]; then [ "${REQUIRED_CHECKS:-}" = none ] && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # REQUIRED_CHECKS=none: no CI, the local gate
+      if [ -z "${REQ//[$' \n']/}" ]; then local_gate && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # REQUIRED_CHECKS=none: no CI, the local gate
         for ((i=0; i<n; )); do b=$(gh pr checks "$PR" --json name,bucket --jq '.[]|select(.name==env.VERIFY_CHECK)|.bucket' 2>/dev/null | head -1)
           case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 1; fi
       for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
