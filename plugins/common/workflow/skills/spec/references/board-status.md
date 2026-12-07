@@ -4,7 +4,7 @@ With a board, every issue is on it (`spec` adds it at creation; add a missing on
 
 - Todo for ready work;
 - In progress for active work and draft PRs;
-- Review once its PR is ready (`Part of` until deployed acceptance);
+- Review once its PR is ready (a milestone issue stays here until deployed acceptance);
 - Done for verified slices, delivered epics or accepted milestones.
 
 Draft epics stay in Backlog, approved ones are In progress. Without a board use priority labels; status grants no authority.
