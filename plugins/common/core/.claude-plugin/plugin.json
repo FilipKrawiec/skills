@@ -1,6 +1,6 @@
 {
   "name": "core",
   "description": "Core agentic software engineering skills for domain modeling and architecture.",
-  "version": "11.137.2",
+  "version": "11.137.3",
   "skills": "./skills/"
 }
