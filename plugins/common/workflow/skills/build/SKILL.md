@@ -31,4 +31,6 @@ Assess risk by failure and recovery: R0 is trivially reverted, R1 is recoverable
 
 Fix every finding here, Nits included, then re-check only the delta; file none as a follow-up. Once the Reviewer approves and the project names a queue command, queue the PR (label `review:queued`, and `lane:owner` for an owner-lane slice; comment `Approved head: <sha>`) and run it; it promotes drafts in turn. Otherwise mark the PR ready and enable squash auto-merge pinned to the approved head (`gh pr merge <pr> --auto --squash --match-head-commit <sha>`); if another PR is in review, it stays a queued draft for `ship`. A `lane:owner` slice stays ready for the owner's merge. Never merge with `--admin` or bypass protections.
 
+Read [pr-follow-up.md](references/pr-follow-up.md) when a session, not the loop, owns an open PR: it watches the PR until it merges.
+
 A PR waits for the owner only for an owner gate (`lane:owner` or an owner-reserved gated path) or for a Blocker or Important code finding still open after the fix round. A description or metadata finding never sends it there: it is a Nit, and the loop has no such round.
