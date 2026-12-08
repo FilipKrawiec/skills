@@ -9,6 +9,6 @@ The session that opened a PR owns it until it merges or closes. A host's cloud P
 3. On a conflict (`gh pr view <pr> --json mergeable` reads `CONFLICTING`), merge the default branch into the branch, resolve, run the focused tests and push. Never rebase or force-push: it detaches review threads, and the pre-push hook refuses it.
 4. A head pushed after the Reviewer's approval goes back through Verify; then queue it again where the project names a queue command, or else enable auto-merge again on the new approved head.
 
-The loop (`just loop`) runs step 1 and fixes its own Reviewer's findings in its fix round, but reads no other review comments, but stops watching once it enables auto-merge; a later failure or conflict falls to the session that ran it.
+The loop (`just loop`) runs step 1 and fixes its own Reviewer's findings in its fix round, reads no other review comments, and stops watching once it enables auto-merge; a later failure or conflict falls to the session that ran it.
 
 **Exit gate:** `gh pr view <pr> --json state` reads `MERGED` or `CLOSED`, or the owner has been told of a blocker the session cannot clear (an owner gate, or a failure after its fix).
