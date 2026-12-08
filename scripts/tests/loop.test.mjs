@@ -47,7 +47,9 @@ else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); (s.events = s.events || []).push('created ' + p.number); save(); console.log('https://example.test/o/r/pull/' + p.number); }
 else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
-else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { s.checkCalls = (s.checkCalls || 0) + 1; save(); out(s.checkCalls <= (s.appearAfter || 0) || (a.includes('--required') && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass') }))); } else process.exit(s.checksFail ? 1 : 0); }
+else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { // until call pendingFor a 'build' check that is not required is still running
+  s.checkCalls = (s.checkCalls || 0) + 1; save(); const req = a.includes('--required'); const building = !req && s.checkCalls <= (s.pendingFor || 0) ? [{ name: 'build', bucket: 'pending' }] : [];
+  out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass') })))); } else process.exit(s.checksFail ? 1 : 0); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
 else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
@@ -283,10 +285,34 @@ test('with no CI (REQUIRED_CHECKS=none) the verify command stays the implementer
   assert.match(prompt('implementer'), /^Gate: `true`\./m);
 });
 
-test('a required check that never registers leaves the PR unready and labelled', t => {
-  const { run, gh } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1000 });
-  assert.notEqual(run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
-  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+test('a required check reported only after other checks ran past CHECK_POLLS is waited for while they are pending, with no fix round', t => {
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], appearAfter: 10, pendingFor: 10 });
+  const r = run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_POLLS: '2' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(gh().checkCalls > 10, 'it polled past CHECK_POLLS while a check was pending');
+  assert.doesNotMatch(r.stdout, /required check failed|no required check reported/);
+  assert.equal(log().filter(l => l.startsWith('implementer')).length, 2, 'one implementer session per slice');
+  assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[true, []], [true, []]]);
+});
+
+test('a required check that never registers, with nothing pending, stops the slice as unreported: no fix round, the PR an unlabelled draft', t => {
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1000 });
+  const r = run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_POLLS: '2' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stopped on #201: no required check reported on [0-9a-f]{8}/);
+  assert.doesNotMatch(r.stdout, /required check failed/);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer'], 'no implementer is sent to fix a check that never ran');
+  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, []]);
+  assert.match(gh().prs[0].comments.find(c => c.body.startsWith('loop run log')).body, /no required check reported/);
+});
+
+test('CHECK_WAIT_SECS caps the wait for a required check while other checks stay pending', t => {
+  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], appearAfter: 1000, pendingFor: 1000 });
+  const r = run(['100'], { REQUIRED_CHECKS: 'verify', POLL_SECS: '0', CHECK_WAIT_SECS: '0' }, { timeout: 30000 });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stopped on #201: no required check reported on [0-9a-f]{8}/);
+  assert.equal(log().length, 1);
+  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, []]);
 });
 
 test('required checks set through rulesets alone are waited for, not skipped for the local gate', t => {
@@ -300,8 +326,10 @@ test('required checks set through rulesets alone are waited for, not skipped for
 
 test('with no source of required checks the loop fails closed: it waits for the PR\'s own checks and never readies without them', t => {
   const none = scratch(t, { noProtection: true });
-  assert.notEqual(none.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0);
-  assert.deepEqual([none.gh().prs[0].ready, none.gh().prs[0].labels], [false, ['lane:owner']]);
+  assert.match(none.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).stdout, /stopped on #201: no required check reported/);
+  assert.deepEqual([none.gh().prs[0].ready, none.gh().prs[0].labels], [false, []]);
+  const late = scratch(t, { noProtection: true, requiredChecks: ['verify'], appearAfter: 10, pendingFor: 10 });
+  assert.equal(late.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', CHECK_POLLS: '2' }).status, 0, 'a verify check reported once other checks finish is waited for');
   const own = scratch(t, { noProtection: true, requiredChecks: ['verify'], appearAfter: 1 });
   assert.equal(own.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' }).status, 0, 'the verify check registers and passes');
   const other = scratch(t, { noProtection: true, requiredChecks: ['ci'] });
