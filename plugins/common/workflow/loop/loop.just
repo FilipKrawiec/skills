@@ -1,14 +1,14 @@
-# Thin delivery loop: `just loop <epic>` takes each open slice of an epic, in blocked-by order, through an implementer
-# session and a fresh reviewer session ($AGENT_CMD reads the prompt on stdin) to a PR marked ready, then enables squash auto-merge on it:
-# GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL on the slice, leaves the PR ready for the owner to merge.
-# VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is optional and run before the gate.
-# CHECK_CMD (optional, else the focused tests) is the implementer's gate where CI runs VERIFY_CMD; only REQUIRED_CHECKS=none runs it locally.
-# `just loop <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables.
-# A `.loop-pause` file in the working directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push
-# while that many open PRs have their $VERIFY_CHECK check queued or running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR
-# a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in review; the repository's queue promotes it.
-# QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR and lets it promote them in order: it runs
-# before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
+# Thin delivery loop: `just loop <epic>` takes each open slice of an epic, in blocked-by order, through an implementer session and a fresh reviewer session ($AGENT_CMD
+# reads the prompt on stdin) to a PR marked ready, then enables squash auto-merge on it: GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL
+# on the slice, leaves the PR ready for the owner to merge. VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is
+# optional and run before the gate. CHECK_CMD (optional, else the focused tests) is the implementer's gate where CI runs VERIFY_CMD; only REQUIRED_CHECKS=none runs it
+# locally. While no required check is reported the loop waits as long as any PR check is pending, up to CHECK_WAIT_SECS (3600); CHECK_POLLS (60) counts only polls with
+# nothing pending. A required check never reported stops the slice (`no required check reported`) with its PR a draft and unlabelled, so a rerun resumes it. `just loop
+# <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables. A `.loop-pause` file in the working
+# directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push while that many open PRs have their $VERIFY_CHECK check queued or
+# running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in
+# review; the repository's queue promotes it. QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR and lets it promote
+# them in order: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
@@ -51,8 +51,8 @@ loop epic dry='':
     post() { local c role usd i o r w b; [ -n "$PR" ] || return 0; for c in ${COSTS[@]+"${COSTS[@]}"}; do
       read -r role usd i o r w <<<"$c"; b="cost: $usd"; [ -z "$i" ] || b+=$'\n'"tokens: input $i, output $o, cache-read $r, cache-write $w"
       gh pr comment "$PR" --body "$b"$'\n'"<!-- loop:cost $role -->" >/dev/null; done; COSTS=(); }
-    stop() { say "stopped on #$n: $1"; post
-      [ -n "$PR" ] && { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null
+    stop() { say "stopped on #$n: $1"; post # a second argument leaves the PR unlabelled: nothing for the owner to decide
+      [ -n "$PR" ] && { [ -n "${2:-}" ] || { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null; }
         gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; }; exit 1; }
     task() { TASK=$(mktemp); OUT=$(mktemp); local c='Loop contract (it overrides any brief, CLI or review-post step above): commit with plain `git commit` in this checkout; never push.'
       [ "$1" = reviewer ] && c='Loop contract (it overrides any brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
@@ -67,12 +67,12 @@ loop epic dry='':
       COSTS+=("$1 ${c:-unreported}"); return $rc; }
     verdict() { gh pr view "$PR" --json comments --jq "[.comments[]|select(.body|startswith(\"<!-- loop:verdict head=$1 \"))|select(env.PUB!=\"true\" or ((\" \"+.author.login+\" \")|inside(env.TRUST)))]|last // empty|$2"; }
     approved() { local tok # the verdict for this head
-      read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ]; }
-    checks() { local i b n=${CHECK_POLLS:-60} # a required check is watched; with none known only the $VERIFY_CHECK check counts, not every PR check
+      read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ]; }; busy() { [ "$(gh pr checks "$PR" --json bucket --jq 'any(.[]; .bucket=="pending")' 2>/dev/null)" = true ]; } # any PR check queued or running
+    checks() { local i b n=${CHECK_POLLS:-60} end=$((SECONDS+${CHECK_WAIT_SECS:-3600})) # 0 passed, 1 failed, 2 none reported; a required check is watched; with none known only the $VERIFY_CHECK check counts
       if [ -z "${REQ//[$' \n']/}" ]; then local_gate && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # REQUIRED_CHECKS=none: no CI, the local gate
         for ((i=0; i<n; )); do b=$(gh pr checks "$PR" --json name,bucket --jq '.[]|select(.name==env.VERIFY_CHECK)|.bucket' 2>/dev/null | head -1)
-          case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 1; fi
-      for i in $(seq "$n"); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; [ "$i" = "$n" ] && return 1; sleep "${POLL_SECS:-5}"; done
+          case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) [ "$SECONDS" -lt "$end" ] || return 2; busy || i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 2; fi
+      for ((i=0; ; )); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; busy || i=$((i+1)); [ "$i" -lt "$n" ] && [ "$SECONDS" -lt "$end" ] || return 2; sleep "${POLL_SECS:-5}"; done
       gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
     in_ci() { gh pr list --state open --limit 200 --json number,statusCheckRollup --jq '[.[]|select(any(.statusCheckRollup[]?; (.name // .context)==env.VERIFY_CHECK and ((.status // .state) | IN("QUEUED","IN_PROGRESS","PENDING","WAITING","REQUESTED"))))]|length' 2>/dev/null || echo 0; }
     ci_slot() { local c w='' # MAX_IN_CI > 0: wait until fewer than MAX_IN_CI open PRs have the $VERIFY_CHECK check queued or running
@@ -113,7 +113,7 @@ loop epic dry='':
         ci_slot; git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
-        post; checks && say "round $round: required check passed on ${head:0:8}" || { say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1; }
+        post; checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1;; esac
         if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
           args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post
           approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }
