@@ -32,8 +32,7 @@ loop epic dry='':
     #!/usr/bin/env bash
     set -uo pipefail
     [ -n "$VERIFY_CMD" ] || { echo 'VERIFY_CMD is not set: export the verify command from the project AGENTS.md (for example VERIFY_CMD="<verify command>")' >&2; exit 2; }
-    PROMPTS='{{source_directory()}}/../agents'
-    R=$(gh repo view --json nameWithOwner --jq .nameWithOwner); DEF=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
+    PROMPTS='{{source_directory()}}/../agents'; R=$(gh repo view --json nameWithOwner --jq .nameWithOwner); DEF=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
     REQUIRED_CHECKS=${REQUIRED_CHECKS:-}; REQ="${REQUIRED_CHECKS//none/} $(gh api "repos/$R/branches/$DEF/protection/required_status_checks" --jq '.contexts[]' 2>/dev/null | grep -v "^{") $(gh api "repos/$R/rules/branches/$DEF" --jq '.[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context' 2>/dev/null | grep -v "^{")" # protection, rulesets, config # an error body printed on stdout (HTTP 403/404) is not a check name
     export PUB=$(gh repo view --json visibility --jq '.visibility=="PUBLIC"') TRUST=" ${R%%/*} $TRUSTED_AUTHORS " # public repo: only these accounts' issues and verdicts count (#732)
     trusted() { [[ $TRUST == *" $1 "* ]]; }; local_gate() { [ -z "${REQ//[$' \n']/}" ] && [ "${REQUIRED_CHECKS:-}" = none ]; } # no CI: VERIFY_CMD is the gate, run here
@@ -41,10 +40,8 @@ loop epic dry='':
       local ed; ed=$(gh api graphql -F o='{owner}' -F r='{repo}' -F n="$1" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(first:50){nodes{editor{login}createdAt}}}}}' --jq ".data.repository.issue.userContentEdits.nodes[]|select(.createdAt>\"$t\")|.editor.login") || return 1 # fail closed: an error body is not a list of editors
       for e in $ed; do trusted "$e" || return 1; done; }
     reviewer_args() { local f p # Opus for a path in the gated-paths file, else Sonnet
-      for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do
-        [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_OPUS"; return; }; done; done; echo "$REVIEWER_ARGS_SONNET"; }
-    [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }
-    COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }
+      for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_OPUS"; return; }; done; done; echo "$REVIEWER_ARGS_SONNET"; }
+    [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }; COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }
     read -r BN BO < <(gh repo view --json projectsV2 --jq '.projectsV2.Nodes[0]|select(.)|"\(.number) \(.resourcePath|split("/")[2])"' 2>/dev/null) # the first linked board, if any
     card() { local u; [ -n "${BN:-}" ] || return 0; u=$(gh issue view "$n" --json url --jq .url) && gh project item-add "$BN" --owner "$BO" --url "$u" >/dev/null 2>&1 \
       && gh project item-edit "$BN" --owner "$BO" --url "$u" --field Status --value "$1" >/dev/null 2>&1 || say "board: card #$n not moved to $1"; } # never stops the loop
@@ -75,6 +72,9 @@ loop epic dry='':
       for ((i=0; ; )); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; busy || i=$((i+1)); [ "$i" -lt "$n" ] && [ "$SECONDS" -lt "$end" ] || return 2; sleep "${POLL_SECS:-5}"; done
       gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
     in_ci() { gh pr list --state open --limit 200 --json number,statusCheckRollup --jq '[.[]|select(any(.statusCheckRollup[]?; (.name // .context)==env.VERIFY_CHECK and ((.status // .state) | IN("QUEUED","IN_PROGRESS","PENDING","WAITING","REQUESTED"))))]|length' 2>/dev/null || echo 0; }
+    trim() { sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -n "${FAILURE_LOG_LINES:-150}"; }; faillog() { local r l q='' # for the fix task, as the implementer may have no gh: the failed check's log, then FAILURE_LOG_CMD's pointer (run here with PR set)
+      [ -z "${REQ//[$' \n']/}" ] || q=--required; l=$(for r in $(Q=$q gh pr checks "$PR" $q --json name,bucket,link --jq '.[]|select((.bucket=="fail" or .bucket=="cancel") and (env.Q!="" or .name==env.VERIFY_CHECK))|.link' 2>/dev/null | grep -oE 'runs/[0-9]+' | cut -d/ -f2 | sort -u); do gh run view "$r" --log-failed 2>/dev/null; done | trim); [ -z "$l" ] || printf '\n\nThe failed job log (gh run view --log-failed), last %s lines:\n```\n%s\n```' "${FAILURE_LOG_LINES:-150}" "$l"
+      [ -z "${FAILURE_LOG_CMD:-}" ] || { l=$(PR=$PR bash -c "$FAILURE_LOG_CMD" 2>&1 | trim); [ -z "$l" ] || printf '\n\nFAILURE_LOG_CMD (`%s`) printed:\n```\n%s\n```' "$FAILURE_LOG_CMD" "$l"; }; }
     ci_slot() { local c w='' # MAX_IN_CI > 0: wait until fewer than MAX_IN_CI open PRs have the $VERIFY_CHECK check queued or running
       [ "${MAX_IN_CI:-0}" -gt 0 ] 2>/dev/null || return 0
       while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; sleep "${POLL_SECS:-5}"; done; }
@@ -113,7 +113,7 @@ loop epic dry='':
         ci_slot; git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
-        post; checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it."; bad=1;; esac
+        post; checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it.$(faillog)"; bad=1;; esac
         if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
           args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post
           approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }

@@ -49,7 +49,8 @@ else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
 else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { // until call pendingFor a 'build' check that is not required is still running
   s.checkCalls = (s.checkCalls || 0) + 1; save(); const req = a.includes('--required'); const building = !req && s.checkCalls <= (s.pendingFor || 0) ? [{ name: 'build', bucket: 'pending' }] : [];
-  out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass') })))); } else process.exit(s.checksFail ? 1 : 0); }
+  out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else process.exit(s.checksFail ? 1 : 0); }
+else if (c1 === 'run' && c2 === 'view' && a.includes('--log-failed')) { const log = (s.runLogs || {})[pos[2]]; if (log === undefined) process.exit(1); process.stdout.write(log); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
 else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
@@ -249,11 +250,33 @@ test('a reviewer that never approves leaves the PR labelled after one fix round,
 });
 
 test('a failing required check blocks the review: the fix round runs, the PR is labelled and no reviewer ran', t => {
-  const { run, gh, log } = scratch(t, { requiredChecks: ['verify'], checksFail: true });
+  const { run, gh, log, prompt } = scratch(t, { requiredChecks: ['verify'], checksFail: true });
   const r = run(['100'], { REQUIRED_CHECKS: '' });
   assert.notEqual(r.status, 0);
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer']);
+  assert.match(prompt('implementer'), /The required check failed on this head; fix it\.\n\nLoop contract/, 'with no readable log the fix task is the plain one');
   assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+});
+
+test('on a failed required check the fix task carries the tail of the failed job\'s log, without escape codes, and FAILURE_LOG_CMD\'s output', t => {
+  const lines = Array.from({ length: 200 }, (_, i) => `build\tTest\t2026-01-01T00:00:00Z \x1b[31mstep ${String(i + 1).padStart(3, '0')}\x1b[0m`).join('\n') + '\n';
+  const { run, prompt } = scratch(t, { subIssues: [201], requiredChecks: ['verify', 'web'], checksFail: true, runs: { verify: 77, web: 78 }, runLogs: { 77: lines } });
+  const r = run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', FAILURE_LOG_CMD: 'echo "component log for PR $PR"' });
+  assert.notEqual(r.status, 0);
+  const p = prompt('implementer');
+  assert.match(p, /The required check failed on this head; fix it\.\n\nThe failed job log \(gh run view --log-failed\), last 150 lines:\n```\n/);
+  assert.match(p, /step 200\n```/, 'the end of the log is kept');
+  assert.match(p, /step 051\n/);
+  assert.doesNotMatch(p, /step 050\n/, 'only the last 150 lines');
+  assert.doesNotMatch(p, /\x1b/, 'ANSI codes are stripped');
+  assert.match(p, /FAILURE_LOG_CMD \(`echo "component log for PR \$PR"`\) printed:\n```\ncomponent log for PR 301\n```/);
+  const bounded = scratch(t, { subIssues: [201], requiredChecks: ['verify'], checksFail: true, runs: { verify: 77 }, runLogs: { 77: lines } });
+  bounded.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0', FAILURE_LOG_LINES: '5' });
+  assert.equal(bounded.prompt('implementer').match(/step \d{3}/g).join(' '), 'step 196 step 197 step 198 step 199 step 200', 'FAILURE_LOG_LINES bounds the excerpt');
+  const own = scratch(t, { subIssues: [201], noProtection: true, requiredChecks: ['web', 'verify'], buckets: { web: 'fail', verify: 'fail' }, runs: { web: 78, verify: 77 }, runLogs: { 77: 'verify broke\n', 78: 'web broke\n' } });
+  own.run(['100'], { REQUIRED_CHECKS: '', POLL_SECS: '0' });
+  assert.match(own.prompt('implementer'), /verify broke/);
+  assert.doesNotMatch(own.prompt('implementer'), /web broke/, 'with no required check known only the verify check\'s log is read');
 });
 
 test('a required check that registers only after the push is waited for, and the local gate does not stand in for it', t => {
