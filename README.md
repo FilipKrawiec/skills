@@ -15,7 +15,7 @@ You approve milestone direction and production candidates. The team owns refinem
 | Package | Skills |
 | --- | --- |
 | Core | `architecture` |
-| Workflow | `spec`, `build`, `tdd`, `ship`, `improve` |
+| Workflow | `spec`, `build`, `tdd`, `ship`, `improve`, `prototype` |
 
 The implementer and the reviewer are two fresh agent sessions the `just` loop starts for each slice; the host assigns the models, and the library adds no role registry of its own.
 
