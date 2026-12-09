@@ -6,11 +6,10 @@
 # nothing pending. A required check never reported stops the slice (`no required check reported`) with its PR a draft and unlabelled, so a rerun resumes it. `just loop
 # <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables. A `.loop-pause` file in the working
 # directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push while that many open PRs have their $VERIFY_CHECK check queued or
-# running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in
-# review; the repository's queue promotes it. MAX_OPEN_PRS (0, off, by default) starts no new slice while that many other PRs are open, drafts included: it runs
-# QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. A `type:bug` slice, one whose PR is already open, and PRs under OWNER_LABEL
-# are exempt. QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR and lets it promote
-# them in order: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
+# running. MAX_OPEN_PRS (0, off, by default) starts no new slice while that many PRs are open, drafts included: a slice whose PR is already open, then a `type:bug`
+# slice, goes first, and with neither it runs QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. PRs under OWNER_LABEL don't count.
+# QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR as a draft under QUEUE_LABEL, its approved head in a comment, and
+# merges it: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
@@ -25,7 +24,6 @@ export OWNER_LABEL := env('OWNER_LABEL', 'lane:owner')
 export TRUSTED_AUTHORS := env('TRUSTED_AUTHORS', '')
 export AUTO_MERGE := env('AUTO_MERGE', '1')
 export MAX_IN_CI := env('MAX_IN_CI', '0')
-export MAX_IN_REVIEW := env('MAX_IN_REVIEW', '0')
 export MAX_OPEN_PRS := env('MAX_OPEN_PRS', '0')
 export QUEUE_LABEL := env('QUEUE_LABEL', 'review:queued')
 export QUEUE_CMD := env('QUEUE_CMD', '')
@@ -35,6 +33,7 @@ loop epic dry='':
     #!/usr/bin/env bash
     set -uo pipefail
     [ -n "$VERIFY_CMD" ] || { echo 'VERIFY_CMD is not set: export the verify command from the project AGENTS.md (for example VERIFY_CMD="<verify command>")' >&2; exit 2; }
+    case $MAX_OPEN_PRS in ''|*[!0-9]*) echo "MAX_OPEN_PRS must be a number, not '$MAX_OPEN_PRS'" >&2; exit 2;; esac
     PROMPTS='{{source_directory()}}/../agents'; R=$(gh repo view --json nameWithOwner --jq .nameWithOwner); DEF=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
     REQUIRED_CHECKS=${REQUIRED_CHECKS:-}; REQ="${REQUIRED_CHECKS//none/} $(gh api "repos/$R/branches/$DEF/protection/required_status_checks" --jq '.contexts[]' 2>/dev/null | grep -v "^{") $(gh api "repos/$R/rules/branches/$DEF" --jq '.[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context' 2>/dev/null | grep -v "^{")" # protection, rulesets, config # an error body printed on stdout (HTTP 403/404) is not a check name
     export PUB=$(gh repo view --json visibility --jq '.visibility=="PUBLIC"') TRUST=" ${R%%/*} $TRUSTED_AUTHORS " # public repo: only these accounts' issues and verdicts count (#732)
@@ -52,7 +51,7 @@ loop epic dry='':
       read -r role usd i o r w <<<"$c"; b="cost: $usd"; [ -z "$i" ] || b+=$'\n'"tokens: input $i, output $o, cache-read $r, cache-write $w"
       gh pr comment "$PR" --body "$b"$'\n'"<!-- loop:cost $role -->" >/dev/null; done; COSTS=(); }
     stop() { say "stopped on #$n: $1"; post # a second argument leaves the PR unlabelled: nothing for the owner to decide
-      [ -n "$PR" ] && { [ -n "${2:-}" ] || { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null; }
+      [ -n "$PR" ] && { [ -n "${2:-}" ] || own
         gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; }; exit 1; }
     task() { TASK=$(mktemp); OUT=$(mktemp); local c='Loop contract (it overrides any brief, CLI or review-post step above): commit with plain `git commit` in this checkout; never push.'
       [ "$1" = reviewer ] && c='Loop contract (it overrides any brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
@@ -81,38 +80,37 @@ loop epic dry='':
     ci_slot() { local c w='' # MAX_IN_CI > 0: wait until fewer than MAX_IN_CI open PRs have the $VERIFY_CHECK check queued or running
       [ "${MAX_IN_CI:-0}" -gt 0 ] 2>/dev/null || return 0
       while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; sleep "${POLL_SECS:-5}"; done; }
-    in_review() { gh pr list --state open --limit 200 --json number,isDraft --jq "if any(.[]; .number==$PR and (.isDraft|not)) then \"ready\" else [.[]|select((.isDraft|not) and .number!=$PR)]|length end" 2>/dev/null || echo unknown; }
     queue() { [ -z "$QUEUE_CMD" ] || bash -c "$QUEUE_CMD" || say "queue: QUEUE_CMD failed (exit $?)"; } # in the project directory, as this gh identity; a failure is only logged
-    queued() { local c='' w='until the queue command marks it ready in turn' # QUEUE_CMD, or MAX_IN_REVIEW > 0 with that many other PRs in review: the approved PR stays a draft; an unreadable count queues it (fail closed)
-      if [ -z "$QUEUE_CMD" ]; then [ "${MAX_IN_REVIEW:-0}" -gt 0 ] 2>/dev/null || return 1; c=$(in_review); [ "$c" = ready ] && return 1
-        case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -ge "$MAX_IN_REVIEW" ] || return 1;; esac; w="while other PRs are in review ($c; MAX_IN_REVIEW=$MAX_IN_REVIEW)"; fi
-      [ -n "$QUEUE_CMD" ] && owner_lane && { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null || { say "PR #$PR stays a draft: it could not be labelled $OWNER_LABEL, so it is not queued"; return 0; }; } # the queue never merges it
+    own() { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null; } # the PR waits for the owner
+    queued() { [ -n "$QUEUE_CMD" ] || return 1 # the approved PR stays a draft until the queue command merges it
+      owner_lane && { own || { say "PR #$PR stays a draft: it could not be labelled $OWNER_LABEL, so it is not queued"; return 0; }; } # the queue never merges it
       gh label create "$QUEUE_LABEL" >/dev/null 2>&1; card Review
       gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
-      gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL $w." >/dev/null
-      say "reviewer approved ${1:0:8}; PR #$PR is queued${c:+ behind $c PRs in review}"; queue; }
-    open_slot() { local c w='' end=$((SECONDS+DRAIN_SECS)) # MAX_OPEN_PRS > 0: wait until fewer than that many PRs are open, so work in progress lands first; an unreadable count waits (fail closed)
-      [ "${MAX_OPEN_PRS:-0}" -gt 0 ] 2>/dev/null || return 0
-      gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF type:bug && return 0
-      while :; do c=$(BR=loop/$n gh pr list --state open --limit 200 --json number,headRefName,labels --jq 'if any(.[]; .headRefName==env.BR) then 0 else [.[]|select(all(.labels[]?; .name!=env.OWNER_LABEL))]|length end' 2>/dev/null || echo unknown)
-        case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -lt "$MAX_OPEN_PRS" ] && return 0;; esac
-        [ -e .loop-pause ] && return 1; [ "$SECONDS" -ge "$end" ] && { echo "stopped before #$n: $c PRs are still open after DRAIN_SECS=$DRAIN_SECS (MAX_OPEN_PRS=$MAX_OPEN_PRS); review, fix or merge them, then run again"; return 1; }
-        [ -n "$w" ] || { echo "waiting before #$n: $c PRs are open (MAX_OPEN_PRS=$MAX_OPEN_PRS)"; w=1; }; sleep "${POLL_SECS:-5}"; queue; done; }
+      gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL until the queue command takes it." >/dev/null
+      say "reviewer approved ${1:0:8}; PR #$PR is queued"; queue; }
+    room() { local c # MAX_OPEN_PRS > 0: may slice $1 start, with $OPEN the open PRs? A resumed slice and a bug always may; an unreadable list is no room (fail closed)
+      [ "$MAX_OPEN_PRS" -gt 0 ] || return 0
+      c=$(BR=loop/$1 jq -r 'if any(.[]; .headRefName==env.BR) then 0 else [.[]|select(all(.labels[]?; .name!=env.OWNER_LABEL))]|length end' <<<"$OPEN" 2>/dev/null); [ "${c:-$MAX_OPEN_PRS}" -lt "$MAX_OPEN_PRS" ] && return 0
+      gh issue view "$1" --json labels --jq '.labels[]?.name' | grep -qxF type:bug; }
     drain() { local c end # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
       [ -n "$QUEUE_CMD" ] || return 0; end=$((SECONDS+DRAIN_SECS)); while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
         [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still queued after DRAIN_SECS=$DRAIN_SECS"; return; }; sleep "${POLL_SECS:-5}"; done; }
     owner_lane() { [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; } # it waits for the owner's merge
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
-      if owner_lane; then say "PR #$PR waits for the owner to merge"
+      if owner_lane; then own; say "PR #$PR waits for the owner to merge"
       elif gh pr merge "$PR" --auto --squash --match-head-commit "$1" >/dev/null; then say "auto-merge enabled on PR #$PR at ${1:0:8}"
       else say "auto-merge refused on PR #$PR; it waits for the owner"; fi; }
     slices=''; DONE=(); for s in $(gh api "repos/$R/issues/{{epic}}/sub_issues" --paginate --jq '.[]|select(.state=="open")|"\(.number):\(.user.login)"'); do
       [ "$PUB" = true ] && ! trusted "${s#*:}" && ! owner_approved "${s%%:*}" && { echo "skipped #${s%%:*}: untrusted author (public repository)"; continue; }; slices+=" ${s%%:*}"; done
-    while :; do [ -e .loop-pause ] && { echo "paused: .loop-pause is present; remove it and run again to resume"; break; }
-      n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
+    until=''; while :; do [ -e .loop-pause ] && { echo "paused: .loop-pause is present; remove it and run again to resume"; break; }
+      n=''; held=''; [ "$MAX_OPEN_PRS" = 0 ] || OPEN=$(gh pr list --state open --limit 200 --json number,headRefName,labels 2>/dev/null) || OPEN=''
+      for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && base=loop/$b || ok=0; done
-        [ $ok = 1 ] && { n=$s; break; }; done
-      [ -z "$n" ] && break; queue; open_slot || break; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
+        [ $ok = 1 ] && { room "$s" && { n=$s; break; }; held=$s; }; done
+      [ -z "$n" ] && [ -n "$held" ] && { [ -n "$until" ] || { until=$((SECONDS+DRAIN_SECS)); echo "waiting before #$held: MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are open"; }
+        [ "$SECONDS" -lt "$until" ] || { echo "stopped before #$held: MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are still open after DRAIN_SECS=$DRAIN_SECS; review, fix or merge them, then run again"; break; }
+        sleep "${POLL_SECS:-5}"; queue; continue; } # then choose again: what merged meanwhile changes the slice and its base
+      [ -z "$n" ] && break; until=''; queue; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
       git fetch -q origin || exit 1 # resume: an existing worktree, local branch or pushed branch is reused, and so is its PR
       if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
       else git show-ref -q --verify "refs/remotes/origin/$BR" && src=origin/$BR; git worktree add -q -b "$BR" "$WT" "$src" || exit 1; fi
