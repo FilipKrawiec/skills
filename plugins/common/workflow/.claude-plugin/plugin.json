@@ -1,6 +1,6 @@
 {
   "name": "workflow",
   "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
-  "version": "11.138.1",
+  "version": "12.0.0",
   "skills": "./skills/"
 }
