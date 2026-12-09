@@ -7,4 +7,4 @@ With a board, every issue is on it (`spec` adds it at creation; add a missing on
 - Review once its PR is ready (a milestone issue stays here until deployed acceptance);
 - Done for verified slices, delivered epics or accepted milestones.
 
-Draft epics stay in Backlog, approved ones are In progress. Without a board use priority labels; status grants no authority.
+Draft epics and approved ones waiting their turn stay in Backlog; active ones are In progress. Without a board use priority labels; status grants no authority.

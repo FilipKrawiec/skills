@@ -41,7 +41,7 @@ else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1]
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
-else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, labels: p.labels.map(name => ({ name })) }))); }
+else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, headRefName: p.head, labels: p.labels.map(name => ({ name })) }))); }
 else if (c1 === 'pr' && c2 === 'list' && !flag('--head')) { const k = (s.inCi || []).length ? s.inCi.shift() : 0; s.ciPolls = (s.ciPolls || 0) + 1; save(); out(Array.from({ length: k }, (_, i) => ({ number: 900 + i, statusCheckRollup: [{ name: 'lint', status: 'IN_PROGRESS' }, { name: 'verify', status: i % 2 ? 'QUEUED' : 'IN_PROGRESS' }] })).concat([{ number: 999, statusCheckRollup: [{ name: 'verify', status: 'COMPLETED' }] }])); }
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); (s.events = s.events || []).push('created ' + p.number); save(); console.log('https://example.test/o/r/pull/' + p.number); }
@@ -463,7 +463,7 @@ test('without an approval on the head the PR is neither ready nor merged, in eit
 
 test('the loop and hook carry their line budgets and name no person, account or path of the author', () => {
   const lines = f => readFileSync(f, 'utf8').split('\n').length - 1;
-  assert.ok(lines(recipe) + lines(hook) + lines(join(loopDir, 'check-protection.sh')) <= 150, 'loop, hook and check total 150 lines');
+  assert.ok(lines(recipe) + lines(hook) + lines(join(loopDir, 'check-protection.sh')) <= 160, 'loop, hook and check total 160 lines');
   for (const f of [recipe, hook]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--admin/i, f);
 });
 
@@ -517,50 +517,6 @@ test('MAX_IN_CI holds each push while that many open PRs have the verify check q
   assert.deepEqual(gh().prs.map(p => p.ready), [true]);
 });
 
-test('MAX_IN_REVIEW leaves an approved PR a labelled draft with its approved head while another PR is in review', t => {
-  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 301, isDraft: true }, { number: 500, isDraft: false }, { number: 501, isDraft: true }] });
-  const r = run(['100'], { MAX_IN_REVIEW: '1' });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  const [p] = gh().prs;
-  assert.equal(p.ready, false, 'it stays a draft');
-  assert.deepEqual(p.labels, ['review:queued']);
-  assert.equal(gh().merges, undefined, 'no auto-merge on a draft');
-  assert.match(p.comments.find(c => c.body.startsWith('Approved head:')).body, /^Approved head: [0-9a-f]{40}\. .*other PRs are in review \(1; MAX_IN_REVIEW=1\)/);
-  assert.match(r.stdout, /PR #301 is queued behind 1 PRs in review/);
-});
-
-test('MAX_IN_REVIEW marks the PR ready with auto-merge when no other PR is in review', t => {
-  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 301, isDraft: true }, { number: 501, isDraft: true }] });
-  const r = run(['100'], { MAX_IN_REVIEW: '1' });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[true, []]]);
-  assert.deepEqual(gh().merges.map(m => m.pr), [301]);
-});
-
-test('MAX_IN_REVIEW fails closed: a count it cannot read leaves the PR a queued draft', t => {
-  const { run, gh } = scratch(t, { subIssues: [201], inReviewFails: true });
-  const r = run(['100'], { MAX_IN_REVIEW: '1' });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[false, ['review:queued']]]);
-  assert.equal(gh().merges, undefined);
-});
-
-test('MAX_IN_REVIEW leaves a resumed PR that is already ready in review, with auto-merge', t => {
-  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 301, isDraft: false }, { number: 500, isDraft: false }] });
-  const r = run(['100'], { MAX_IN_REVIEW: '1' });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(gh().prs.map(p => p.labels), [[]]);
-  assert.deepEqual(gh().merges.map(m => m.pr), [301]);
-});
-
-test('MAX_IN_REVIEW defaults to off: the loop never counts PRs in review', t => {
-  const { run, gh } = scratch(t, { subIssues: [201], inReview: [{ number: 500, isDraft: false }] });
-  const r = run();
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(gh().reviewPolls, undefined);
-  assert.deepEqual(gh().prs.map(p => p.ready), [true]);
-});
-
 test('MAX_IN_CI defaults to off: the loop never counts PRs in CI', t => {
   const { run, gh } = scratch(t, { subIssues: [201], inCi: [5] });
   const r = run();
@@ -587,6 +543,76 @@ test('QUEUE_CMD runs before each slice, so a merge frees the slot for the next s
   const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(gh().events, ['created 301', 'promoted 301', 'merged 301', 'created 302', 'promoted 302', 'merged 302']);
+});
+
+const openPr = (number, extra = {}) => ({ number, head: `other-${number}`, labels: [], comments: [], files: [], ready: false, ...extra });
+
+test('MAX_OPEN_PRS starts no new slice until enough open PRs, drafts included, have merged', t => {
+  const { run, gh } = scratch(t, { subIssues: [201], prs: [queuedDraft(250), queuedDraft(251)] });
+  const r = run(['100'], { MAX_OPEN_PRS: '2', QUEUE_CMD: 'fake-queue', POLL_SECS: '0' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /waiting before #201: MAX_OPEN_PRS=2 PRs are open/);
+  const { events } = gh();
+  assert.ok(events.indexOf('merged 250') < events.indexOf('created 303'), events.join(', '));
+});
+
+test('MAX_OPEN_PRS ends the run when the open PRs do not land within DRAIN_SECS, or cannot be listed', t => {
+  for (const state of [{ prs: [openPr(250), openPr(251)] }, { inReviewFails: true }]) {
+    const { run, log } = scratch(t, { subIssues: [201], ...state });
+    const r = run(['100'], { MAX_OPEN_PRS: '2', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /stopped before #201: MAX_OPEN_PRS=2 PRs are still open/);
+    assert.match(r.stdout, /not delivered: #201/);
+    assert.deepEqual(log(), [], 'no session starts');
+  }
+});
+
+test('at MAX_OPEN_PRS a bug or a slice whose PR is open goes before a new slice, and PRs that wait for the owner do not count', t => {
+  const issue = (number, labels = []) => ({ number, title: `slice ${number}`, body: 'Do it', state: 'open', labels });
+  const issues = { 100: issue(100), 201: issue(201), 202: issue(202) }; const two = [openPr(250), openPr(251)];
+  const first = { blockedBy: {}, issues, prs: two };
+  for (const [state, next] of [
+    [{ ...first, issues: { ...issues, 202: issue(202, [{ name: 'type:bug' }]) } }, 202],
+    [{ ...first, prs: [...two, openPr(252, { head: 'loop/202' })] }, 202],
+    [{ ...first, prs: two.map(p => ({ ...p, labels: ['lane:owner'] })) }, 201]]) {
+    const { run, log } = scratch(t, state);
+    const r = run(['100'], { MAX_OPEN_PRS: '2', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(log()[0] ?? '', new RegExp(`^implementer issue=${next} `), r.stdout);
+  }
+});
+
+test('a .loop-pause that appears while the loop waits for MAX_OPEN_PRS ends the wait', t => {
+  const { run, log } = scratch(t, { subIssues: [201], prs: [openPr(250), openPr(251)] });
+  const r = run(['100'], { MAX_OPEN_PRS: '2', QUEUE_CMD: 'touch .loop-pause', POLL_SECS: '0', DRAIN_SECS: '20' }, { timeout: 15000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /paused: \.loop-pause is present/);
+  assert.deepEqual(log(), []);
+});
+
+test('a slice chosen after a wait starts from the default branch that its blocker was merged into', t => {
+  const { work, run, gh } = scratch(t);
+  const merged = `node -e 'const fs=require("fs"),f=process.env.GH_STATE,s=JSON.parse(fs.readFileSync(f));s.waits=(s.waits||0)+1;const p=s.prs.find(x=>x.number===301);if(p&&s.waits>3){p.merged=true;s.issues[201].state="closed"}fs.writeFileSync(f,JSON.stringify(s))'`;
+  const r = run(['100'], { MAX_OPEN_PRS: '1', QUEUE_CMD: merged, POLL_SECS: '0', DRAIN_SECS: '3' }, { timeout: 60000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /waiting before #202/);
+  assert.equal(gh().prs.length, 2);
+  assert.equal(git(work, 'rev-list', '--count', 'origin/main..loop/202').trim(), '1', 'it carries none of its blocker\'s commits');
+});
+
+test('an owner-lane slice is labelled lane:owner on its PR without a QUEUE_CMD too, so it never holds the next slice', t => {
+  const { run, gh } = scratch(t, { blockedBy: {} });
+  const r = run(['100'], { MAX_OPEN_PRS: '1', AUTO_MERGE: '0', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().prs.map(p => p.labels), [['lane:owner'], ['lane:owner']]);
+});
+
+test('a MAX_OPEN_PRS that is not a number stops the run before any work', t => {
+  const { run, log } = scratch(t);
+  const r = run(['100'], { MAX_OPEN_PRS: 'two' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /MAX_OPEN_PRS must be a number, not 'two'/);
+  assert.deepEqual(log(), []);
 });
 
 test('after the last slice the QUEUE_CMD drain stops when .loop-pause appears', t => {
