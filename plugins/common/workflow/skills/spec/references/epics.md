@@ -9,7 +9,7 @@ An epic groups logical changes, each useful alone, toward one owner-approved out
 Who gets what, and why it matters now.
 
 ### Acceptance criteria
-- [ ] Observable outcome, covered by at least one slice.
+- [ ] Observable outcome, covered by at least one slice before the epic closes.
 
 ### Non-goals
 ### Decisions
@@ -22,19 +22,23 @@ Waiting: #14 on the payment sandbox; next: #15.
 
 ## Craft
 
-- With the owner: draft the body first. Then settle each open question one at a time, giving two to four options and a recommendation, and record each answer under Decisions while the next question waits. When no question is left, the owner's last answer approves the epic: remove `lane:owner`, slice it, and set Backlog to In progress.
-- Without the owner: an epic is for several outcomes toward one owner goal, never for one outcome that needs several PRs (that stays one issue) or for a standalone story. When work needs a new owner goal and no open epic authorizes it, create the epic with `lane:owner`, at least one open question and the recommendation, in Backlog; it waits for the owner. Never slice a draft. Work that fits an existing epic's intent becomes a slice under that epic instead.
+- With the owner: draft the body first. Then settle each open question one at a time, giving two to four options and a recommendation, and record each answer under Decisions while the next question waits. When no question is left, the owner's last answer approves the epic: remove `lane:owner` and leave it in Backlog until its turn (Slice).
+- Without the owner: an epic is for several outcomes toward one owner goal, never for one outcome that needs several PRs (that stays one issue) or for a standalone story. When work needs a new owner goal and no open epic authorizes it, create the epic with `lane:owner`, at least one open question and the recommendation, in Backlog; it waits for the owner. Never slice a draft. Work that an active epic's criteria need becomes a slice under that epic instead; work that only resembles it waits (Finish).
 
 ## Slice
 
-Slice an approved epic with no sub-issues yourself; no slice needs the owner's agreement. Create one sub-issue per logical change, never per layer, linked to the epic as a native sub-issue and to its blockers as native dependencies, each with a type, its milestone, criteria, a scope packet and `lane:owner` only where the owner takes part. Each slice's criteria carry the epic's and linked issues' owner decisions and decision records bearing on its scope paths, or name the slice delivering them; together they cover every epic criterion; leave the card In progress. When the body leaves a reserved question open, put `lane:owner` back on the epic and comment it.
+An epic's turn comes when it becomes one of the active epics: the project's `AGENTS.md` names how many may be active at once, one where it names none, and the board's order says which is next. Until then it has no sub-issues; its criteria hold the plan. Bugs need no active epic. When its turn comes, set it to In progress and slice it yourself; no slice needs the owner's agreement. Create only the slices that can start now or are blocked by one of those, and the rest as those land; an uncovered criterion stays unticked in the body until then. Create one sub-issue per logical change, never per layer, linked to the epic as a native sub-issue and to its blockers as native dependencies, each with a type, its milestone, criteria, a scope packet and `lane:owner` only where the owner takes part. Each slice's criteria carry the epic's and linked issues' owner decisions and decision records bearing on its scope paths, or name the slice delivering them; by the last one they cover every epic criterion. When the body leaves a reserved question open, put `lane:owner` back on the epic and comment it.
+
+## Finish
+
+An epic's scope, its acceptance criteria as a short list of outcomes, is fixed when it becomes active. An idea found during the work goes to a later epic, and leftover polish becomes a bug or a later epic. Only the owner changes an outcome. Prefer the slice that closes a criterion, finish the active epics before another becomes active, and close each as soon as its outcomes are delivered.
 
 ## Update
 
 Re-read the body; edit it with `gh issue edit --body-file` only on a meaningful change:
 
 - A binding decision or a new design: record it under Decisions. Re-check each open slice: amend criteria within approved intent, record substantive contradictions for replanning, and comment on started slices. Each slice names the designs that bind it, or says none do.
-- A scope change, a split, or a new or withdrawn slice: update Acceptance criteria so the slices still cover them.
+- An outcome the owner changed, a split, or a new or withdrawn slice: update Acceptance criteria so the slices still cover them.
 - A wait on an owner or a dependency: update Status.
 
 A merged or closed slice needs no edit.
@@ -44,6 +48,6 @@ A merged or closed slice needs no edit.
 `ship` closes an epic once every sub-issue is closed; verify delivery first. The epic is delivered once every epic criterion is covered by a closed slice whose closing merge is in a candidate the test environment successfully deployed. Without a configured test delivery, a closing merge on a base with green required checks counts.
 
 1. Delivered: tick each criterion and link its slice, the candidate and the deployment run. Comment `## Delivered` with that list, close it with `gh issue close`, and confirm the card is in Done.
-2. No slice covers a criterion, or the base, beside its binding design, lacks it: create the missing slice.
+2. No slice covers a criterion, or the base, beside its binding design, lacks it: create the missing slice, for that criterion only.
 3. The test deployment is pending: comment the wait without editing the body and check again after the next base merge. If it failed, tell the owner and wait the same way.
 4. A criterion needs the owner: keep the epic open, put `lane:owner` back on it and comment the question.

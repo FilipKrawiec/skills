@@ -7,7 +7,9 @@
 # <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables. A `.loop-pause` file in the working
 # directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push while that many open PRs have their $VERIFY_CHECK check queued or
 # running. MAX_IN_REVIEW (0, off, by default) leaves an approved PR a draft labelled QUEUE_LABEL, its approved head in a comment, while that many other PRs are in
-# review; the repository's queue promotes it. QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR and lets it promote
+# review; the repository's queue promotes it. MAX_OPEN_PRS (0, off, by default) starts no new slice while that many other PRs are open, drafts included: it runs
+# QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. A `type:bug` slice, one whose PR is already open, and PRs under OWNER_LABEL
+# are exempt. QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR and lets it promote
 # them in order: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
@@ -24,6 +26,7 @@ export TRUSTED_AUTHORS := env('TRUSTED_AUTHORS', '')
 export AUTO_MERGE := env('AUTO_MERGE', '1')
 export MAX_IN_CI := env('MAX_IN_CI', '0')
 export MAX_IN_REVIEW := env('MAX_IN_REVIEW', '0')
+export MAX_OPEN_PRS := env('MAX_OPEN_PRS', '0')
 export QUEUE_LABEL := env('QUEUE_LABEL', 'review:queued')
 export QUEUE_CMD := env('QUEUE_CMD', '')
 export DRAIN_SECS := env('DRAIN_SECS', '3600')
@@ -88,6 +91,13 @@ loop epic dry='':
       gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
       gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL $w." >/dev/null
       say "reviewer approved ${1:0:8}; PR #$PR is queued${c:+ behind $c PRs in review}"; queue; }
+    open_slot() { local c w='' end=$((SECONDS+DRAIN_SECS)) # MAX_OPEN_PRS > 0: wait until fewer than that many PRs are open, so work in progress lands first; an unreadable count waits (fail closed)
+      [ "${MAX_OPEN_PRS:-0}" -gt 0 ] 2>/dev/null || return 0
+      gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF type:bug && return 0
+      while :; do c=$(BR=loop/$n gh pr list --state open --limit 200 --json number,headRefName,labels --jq 'if any(.[]; .headRefName==env.BR) then 0 else [.[]|select(all(.labels[]?; .name!=env.OWNER_LABEL))]|length end' 2>/dev/null || echo unknown)
+        case $c in ''|*[!0-9]*) c=unknown;; *) [ "$c" -lt "$MAX_OPEN_PRS" ] && return 0;; esac
+        [ -e .loop-pause ] && return 1; [ "$SECONDS" -ge "$end" ] && { echo "stopped before #$n: $c PRs are still open after DRAIN_SECS=$DRAIN_SECS (MAX_OPEN_PRS=$MAX_OPEN_PRS); review, fix or merge them, then run again"; return 1; }
+        [ -n "$w" ] || { echo "waiting before #$n: $c PRs are open (MAX_OPEN_PRS=$MAX_OPEN_PRS)"; w=1; }; sleep "${POLL_SECS:-5}"; queue; done; }
     drain() { local c end # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
       [ -n "$QUEUE_CMD" ] || return 0; end=$((SECONDS+DRAIN_SECS)); while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
         [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still queued after DRAIN_SECS=$DRAIN_SECS"; return; }; sleep "${POLL_SECS:-5}"; done; }
@@ -102,7 +112,7 @@ loop epic dry='':
       n=''; for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && base=loop/$b || ok=0; done
         [ $ok = 1 ] && { n=$s; break; }; done
-      [ -z "$n" ] && break; queue; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
+      [ -z "$n" ] && break; queue; open_slot || break; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
       git fetch -q origin || exit 1 # resume: an existing worktree, local branch or pushed branch is reused, and so is its PR
       if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
       else git show-ref -q --verify "refs/remotes/origin/$BR" && src=origin/$BR; git worktree add -q -b "$BR" "$WT" "$src" || exit 1; fi

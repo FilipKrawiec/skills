@@ -41,7 +41,7 @@ else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1]
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
-else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, labels: p.labels.map(name => ({ name })) }))); }
+else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, headRefName: p.head, labels: p.labels.map(name => ({ name })) }))); }
 else if (c1 === 'pr' && c2 === 'list' && !flag('--head')) { const k = (s.inCi || []).length ? s.inCi.shift() : 0; s.ciPolls = (s.ciPolls || 0) + 1; save(); out(Array.from({ length: k }, (_, i) => ({ number: 900 + i, statusCheckRollup: [{ name: 'lint', status: 'IN_PROGRESS' }, { name: 'verify', status: i % 2 ? 'QUEUED' : 'IN_PROGRESS' }] })).concat([{ number: 999, statusCheckRollup: [{ name: 'verify', status: 'COMPLETED' }] }])); }
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); (s.events = s.events || []).push('created ' + p.number); save(); console.log('https://example.test/o/r/pull/' + p.number); }
@@ -587,6 +587,37 @@ test('QUEUE_CMD runs before each slice, so a merge frees the slot for the next s
   const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(gh().events, ['created 301', 'promoted 301', 'merged 301', 'created 302', 'promoted 302', 'merged 302']);
+});
+
+const openPr = (number, extra = {}) => ({ number, head: `other-${number}`, labels: [], comments: [], files: [], ready: false, ...extra });
+
+test('MAX_OPEN_PRS starts no new slice until enough open PRs, drafts included, have merged', t => {
+  const { run, gh } = scratch(t, { subIssues: [201], prs: [queuedDraft(250), queuedDraft(251)] });
+  const r = run(['100'], { MAX_OPEN_PRS: '2', QUEUE_CMD: 'fake-queue', POLL_SECS: '0' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /waiting before #201: 2 PRs are open \(MAX_OPEN_PRS=2\)/);
+  const { events } = gh();
+  assert.ok(events.indexOf('merged 250') < events.indexOf('created 303'), events.join(', '));
+});
+
+test('MAX_OPEN_PRS ends the run when the open PRs do not land within DRAIN_SECS', t => {
+  const { run, log } = scratch(t, { subIssues: [201], prs: [openPr(250), openPr(251)] });
+  const r = run(['100'], { MAX_OPEN_PRS: '2', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /stopped before #201: 2 PRs are still open/);
+  assert.match(r.stdout, /not delivered: #201/);
+  assert.deepEqual(log(), [], 'no session starts');
+});
+
+test('MAX_OPEN_PRS never holds a bug, a slice whose PR is already open, or a slice behind PRs that wait for the owner', t => {
+  const bug = { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'type:bug' }] } };
+  const two = [openPr(250), openPr(251)];
+  for (const state of [{ issues: bug, prs: two }, { prs: [...two, openPr(252, { head: 'loop/201' })] }, { prs: two.map(p => ({ ...p, labels: ['lane:owner'] })) }]) {
+    const { run, log } = scratch(t, { subIssues: [201], ...state });
+    const r = run(['100'], { MAX_OPEN_PRS: '2', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(log().some(l => l.startsWith('implementer issue=201')), r.stdout);
+  }
 });
 
 test('after the last slice the QUEUE_CMD drain stops when .loop-pause appears', t => {
