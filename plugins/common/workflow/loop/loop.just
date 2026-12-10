@@ -10,6 +10,7 @@
 # slice, goes first, and with neither it runs QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. PRs under OWNER_LABEL don't count.
 # QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR as a draft under QUEUE_LABEL, its approved head in a comment, and
 # merges it: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
+# REVIEW_CMD (the review command in the project's AGENTS.md; off when empty) replaces the reviewer session: run with the PR number, it posts the same verdict comment.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
 export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
@@ -27,6 +28,7 @@ export MAX_IN_CI := env('MAX_IN_CI', '0')
 export MAX_OPEN_PRS := env('MAX_OPEN_PRS', '0')
 export QUEUE_LABEL := env('QUEUE_LABEL', 'review:queued')
 export QUEUE_CMD := env('QUEUE_CMD', '')
+export REVIEW_CMD := env('REVIEW_CMD', '')
 export DRAIN_SECS := env('DRAIN_SECS', '3600')
 
 loop epic dry='':
@@ -122,8 +124,8 @@ loop epic dry='':
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
         post; checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it.$(faillog)"; bad=1;; esac
-        if [ -z "$bad" ]; then task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."
-          args=$(reviewer_args "$PR"); say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post
+        if [ -z "$bad" ] && [ -n "$REVIEW_CMD" ]; then say "reviewer: $REVIEW_CMD $PR"; bash -c "$REVIEW_CMD $PR" || say "REVIEW_CMD failed (exit $?)"
+        elif [ -z "$bad" ]; then args=$(reviewer_args "$PR"); task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."; say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post; fi; if [ -z "$bad" ]; then
           approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }
           fb="$iss"$'\n\n'"Fix every finding, Nits included:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done

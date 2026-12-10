@@ -538,6 +538,34 @@ test('QUEUE_CMD: an approved PR stays a draft labelled review:queued with its ap
   assert.equal(realpathSync(s.queueCwd), realpathSync(work));
 });
 
+// A project review command: it posts the loop's verdict comment on the PR's head, as FAKE_AGENT's reviewer does.
+const reviewCommand = verdicts => `node -e '
+const fs = require("fs"); const file = process.env.GH_STATE; const s = JSON.parse(fs.readFileSync(file, "utf8"));
+const p = s.prs.find(x => x.number === Number(process.argv[1])); const verdicts = ${JSON.stringify(verdicts)};
+s.reviewed = (s.reviewed || []).concat(p.number); s.reviewCwd = process.cwd();
+const head = require("child_process").execFileSync("git", ["rev-parse", "origin/" + p.head], { encoding: "utf8" }).trim();
+p.comments.push({ body: "<!-- loop:verdict head=" + head + " " + verdicts[s.reviewed.length - 1] + " -->\\nFinding one", author: "solo" });
+fs.writeFileSync(file, JSON.stringify(s));'`;
+
+test('REVIEW_CMD reviews in place of the reviewer session: run in the project directory with the PR number, its findings go to the fix round and its approval delivers the slice', t => {
+  const { work, run, gh, log, prompt } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { REVIEW_CMD: reviewCommand(['changes', 'approved']) });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer'], 'no reviewer session starts');
+  assert.deepEqual(gh().reviewed, [301, 301]);
+  assert.equal(realpathSync(gh().reviewCwd), realpathSync(work));
+  assert.match(prompt('implementer'), /Fix every finding, Nits included:[^]*Finding one/);
+  assert.equal(gh().merges.length, 1);
+});
+
+test('a REVIEW_CMD that fails and posts no verdict approves nothing', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { REVIEW_CMD: 'false' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /REVIEW_CMD failed \(exit 1\)/);
+  assert.equal(gh().merges, undefined);
+});
+
 test('QUEUE_CMD runs before each slice, so a merge frees the slot for the next slice\'s PR', t => {
   const { run, gh } = scratch(t);
   const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0' });
