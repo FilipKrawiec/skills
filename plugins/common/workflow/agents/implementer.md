@@ -4,6 +4,8 @@ description: Builds one issue in its worktree, or fixes its PR's failing check o
 skills:
   - build
   - tdd
+model: sonnet
+effort: medium
 disallowedTools: Agent
 ---
 
