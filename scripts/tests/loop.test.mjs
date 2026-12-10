@@ -558,11 +558,23 @@ test('REVIEW_CMD reviews in place of the reviewer session: run in the project di
   assert.equal(gh().merges.length, 1);
 });
 
-test('a REVIEW_CMD that fails and posts no verdict approves nothing', t => {
+test('a REVIEW_CMD that posts no verdict on the head stops the slice, whatever it exits with, and starts no fix round', t => {
+  const stale = `jq --arg h ${'b'.repeat(40)} '.prs[0].comments += [{body: ("<!-- loop:verdict head=" + $h + " approved -->"), author: "solo"}]' "$GH_STATE" > s.tmp && mv s.tmp "$GH_STATE"; :`;
+  for (const REVIEW_CMD of ['false', 'true', stale]) {
+    const { run, gh, log } = scratch(t, { subIssues: [201] });
+    const r = run(['100'], { REVIEW_CMD });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stdout, /REVIEW_CMD posted no verdict/);
+    assert.equal(log().length, 1);
+    assert.equal(gh().merges, undefined);
+  }
+});
+
+test('an approval from a REVIEW_CMD that then fails merges nothing', t => {
   const { run, gh } = scratch(t, { subIssues: [201] });
-  const r = run(['100'], { REVIEW_CMD: 'false' });
+  const r = run(['100'], { REVIEW_CMD: `failing() { ${reviewCommand(['approved', 'approved'])} "$1"; return 3; }; failing` });
   assert.notEqual(r.status, 0);
-  assert.match(r.stdout, /REVIEW_CMD failed \(exit 1\)/);
+  assert.match(r.stdout, /REVIEW_CMD approved nothing \(exit 3\)/);
   assert.equal(gh().merges, undefined);
 });
 

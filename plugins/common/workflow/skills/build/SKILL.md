@@ -22,7 +22,7 @@ Fix a flaky test at once. A test that fails or stalls without a related change g
 
 ## 3. Verify
 
-Where the project's `AGENTS.md` names a review command, run it on the PR once its checks pass: it chooses the reviewer and posts the verdict, so start no reviewer session of your own. Check each finding against the code before you fix it, and answer one that is wrong in a comment. Elsewhere a fresh session reviews the head, never its committer. Either way, in one pass:
+Where the project's `AGENTS.md` names a review command, run it on the PR once its checks pass: it chooses the reviewer and posts the verdict, so start no reviewer session of your own. The reviewer it starts never runs it again: it reviews. Check each finding against the code before you fix it, and answer one that is wrong in a comment. Elsewhere a fresh session reviews the head, never its committer. Either way, in one pass:
 
 1. Trace each criterion to code that runs in production and to a test that fails without it: read the test against the code, and when in doubt remove that code and run the one focused test. New production behaviour with a missing or vacuous test is a Blocker.
 2. Check correctness: edge cases, failure paths, security, data loss, callers outside the diff.
