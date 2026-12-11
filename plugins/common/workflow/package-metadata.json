@@ -1,6 +1,6 @@
 {
   "name": "workflow",
-  "version": "12.2.0",
+  "version": "12.3.0",
   "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
   "license": "UNLICENSED",
   "keywords": [
