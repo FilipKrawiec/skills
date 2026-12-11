@@ -255,7 +255,28 @@ test('each session\'s task states its real limits: start time, time cap and, whe
   const r = run(['100'], { CAP_SECS: '1200', IMPLEMENTER_ARGS: '--max-budget-usd 5 --x', REVIEWER_ARGS: 'standard-args' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(prompt('implementer'), /Limits: started \d\d:\d\dZ; this session is stopped after 20 minutes or at \$5 spent\./);
-  assert.match(prompt('reviewer'), /Limits: started \d\d:\d\dZ; this session is stopped after 20 minutes\. Plan/);
+  assert.match(prompt('reviewer'), /Limits: started \d\d:\d\dZ; this session is stopped after 20 minutes\. Use that time/);
+  for (const role of ['implementer', 'reviewer']) {
+    assert.match(prompt(role), /never stop early to save budget, but still stop at an owner gate/);
+    assert.match(prompt(role), /add a line `problem: <what>` to your hand-back/);
+  }
+});
+
+test('a problem a session reports, as text or inside its JSON result, reaches the PR\'s run log once', t => {
+  for (const extra of [{ FAKE_TEXT: 'done\nproblem: the deploy credential is rejected' }, { FAKE_JSON: JSON.stringify({ type: 'result', result: 'done\nproblem: the deploy credential is rejected\nleft: nothing', total_cost_usd: 1 }) }]) {
+    const { run, gh } = scratch(t, { subIssues: [201] });
+    const r = run(['100'], extra);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const log = gh().prs[0].comments.find(c => c.body.startsWith('loop run log')).body;
+    assert.match(log, /implementer reported problem: the deploy credential is rejected$/m, JSON.stringify(extra));
+    assert.equal(log.match(/reported problem/g).length, 2, 'once per session: implementer and reviewer print the same output here');
+  }
+});
+
+test('a session that reports no problem adds no problem line', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  assert.equal(run().status, 0);
+  assert.doesNotMatch(gh().prs[0].comments.find(c => c.body.startsWith('loop run log')).body, /reported/);
 });
 
 test('a reviewer that never approves leaves the PR labelled after one fix round, and the loop stops on that slice', t => {
