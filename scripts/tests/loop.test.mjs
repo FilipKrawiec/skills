@@ -116,9 +116,9 @@ function scratch(t, state = {}) {
   const issue = (number, title) => ({ number, title, body: `Do ${title}`, state: 'open' });
   const initial = { issues: { 100: issue(100, 'epic'), 201: issue(201, 'first'), 202: issue(202, 'second') }, subIssues: [201, 202], blockedBy: { 202: [201] }, prs: [], requiredChecks: [], checksFail: false, ...state };
   writeFileSync(file, JSON.stringify(initial));
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none' };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS: 'standard-args', REVIEWER_ARGS_STRONG: 'strong-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none' };
   delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
-  const run = (args = ['100'], extra = {}, opts = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: { ...env, ...extra }, encoding: 'utf8', ...opts });
+  const run = (args = ['100'], extra = {}, opts = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: Object.fromEntries(Object.entries({ ...env, ...extra }).filter(([, v]) => v !== undefined)), encoding: 'utf8', ...opts });
   const gh = () => JSON.parse(readFileSync(file, 'utf8'));
   const prompt = role => readFileSync(`${env.AGENT_LOG}.${role}-prompt`, 'utf8');
   const log = () => (existsSync(env.AGENT_LOG) ? readFileSync(env.AGENT_LOG, 'utf8').trim().split('\n') : []);
@@ -185,7 +185,7 @@ test('a session that prints the agent JSON result is recorded with its cost and 
 
 test('the default role arguments ask for the JSON result', () => {
   const src = readFileSync(recipe, 'utf8');
-  for (const v of ['IMPLEMENTER_ARGS', 'REVIEWER_ARGS_SONNET', 'REVIEWER_ARGS_OPUS']) assert.match(src, new RegExp(`${v} := env\\('${v}', '[^']*--output-format json`));
+  for (const v of ['IMPLEMENTER_ARGS', 'REVIEWER_ARGS', 'REVIEWER_ARGS_STRONG']) assert.match(src, new RegExp(`${v} := env\\('${v}', (env\\('\\w+', )?'[^']*--output-format json`));
 });
 
 test('a session whose usage cannot be read is recorded as unreported, never as zero', t => {
@@ -227,15 +227,34 @@ test('`codex exec` as AGENT_CMD reaches the implementer step', t => {
   assert.match(r.stdout, /the implementer made no commit/);
 });
 
-test('the dry run picks Sonnet by default and Opus for a gated path', t => {
-  const { run, work } = scratch(t, { prs: [
-    { number: 1, labels: [], comments: [], files: ['src/a.mjs'] },
-    { number: 2, labels: [], comments: [], files: ['docs/x.md', 'infra/deploy.yml'] },
-  ] });
+const gatedPrs = { prs: [
+  { number: 1, labels: [], comments: [], files: ['src/a.mjs'] },
+  { number: 2, labels: [], comments: [], files: ['docs/x.md', 'infra/deploy.yml'] },
+] };
+
+test('the dry run picks the standard tier by default and the strong tier for a gated path', t => {
+  const { run, work } = scratch(t, gatedPrs);
   mkdirSync(join(work, '.agents'));
   writeFileSync(join(work, '.agents', 'gated-paths'), '# gated\ninfra/\n');
   const pick = pr => run(['100', String(pr)]).stdout.trim();
+  assert.deepEqual([1, 2].map(pick), ['standard-args', 'strong-args']);
+});
+
+test('the older REVIEWER_ARGS_SONNET and REVIEWER_ARGS_OPUS names still set the tiers', t => {
+  const { run, work } = scratch(t, gatedPrs);
+  mkdirSync(join(work, '.agents'));
+  writeFileSync(join(work, '.agents', 'gated-paths'), 'infra/\n');
+  const old = { REVIEWER_ARGS: undefined, REVIEWER_ARGS_STRONG: undefined, REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args' };
+  const pick = pr => run(['100', String(pr)], old).stdout.trim();
   assert.deepEqual([1, 2].map(pick), ['sonnet-args', 'opus-args']);
+});
+
+test('each session\'s task states its real limits: start time, time cap and, when its arguments set one, the spend cap', t => {
+  const { run, prompt } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { CAP_SECS: '1200', IMPLEMENTER_ARGS: '--max-budget-usd 5 --x', REVIEWER_ARGS: 'standard-args' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(prompt('implementer'), /Limits: started \d\d:\d\dZ; this session is stopped after 20 minutes or at \$5 spent\./);
+  assert.match(prompt('reviewer'), /Limits: started \d\d:\d\dZ; this session is stopped after 20 minutes\. Plan/);
 });
 
 test('a reviewer that never approves leaves the PR labelled after one fix round, and the loop stops on that slice', t => {

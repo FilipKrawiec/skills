@@ -4,7 +4,7 @@
 # optional and run before the gate. CHECK_CMD (optional, else the focused tests) is the implementer's gate where CI runs VERIFY_CMD; only REQUIRED_CHECKS=none runs it
 # locally. While no required check is reported the loop waits as long as any PR check is pending, up to CHECK_WAIT_SECS (3600); CHECK_POLLS (60) counts only polls with
 # nothing pending. A required check never reported stops the slice (`no required check reported`) with its PR a draft and unlabelled, so a rerun resumes it. `just loop
-# <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Claude-only flags live in the *_ARGS variables. A `.loop-pause` file in the working
+# <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Harness flags live in the *_ARGS variables; REVIEWER_ARGS (standard tier, R0 and R1) and REVIEWER_ARGS_STRONG (gated paths) also read the older *_SONNET and *_OPUS names. A `.loop-pause` file in the working
 # directory stops the run before its next slice. MAX_IN_CI (0, off, by default) holds each push while that many open PRs have their $VERIFY_CHECK check queued or
 # running. MAX_OPEN_PRS (0, off, by default) starts no new slice while that many PRs are open, drafts included: a slice whose PR is already open, then a `type:bug`
 # slice, goes first, and with neither it runs QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. PRs under OWNER_LABEL don't count.
@@ -13,8 +13,8 @@
 # REVIEW_CMD (the review command in the project's AGENTS.md; off when empty) replaces the reviewer session: run with the PR number, under its own time limit, it posts the same verdict comment; only with exit 0 does an approval count.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
-export REVIEWER_ARGS_SONNET := env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json')
-export REVIEWER_ARGS_OPUS := env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --max-budget-usd 6 --output-format json')
+export REVIEWER_ARGS := env('REVIEWER_ARGS', env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json'))
+export REVIEWER_ARGS_STRONG := env('REVIEWER_ARGS_STRONG', env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --max-budget-usd 6 --output-format json'))
 export VERIFY_CMD := env('VERIFY_CMD', '')
 export VERIFY_CHECK := env('VERIFY_CHECK', 'verify')
 export FIX_CMD := env('FIX_CMD', '')
@@ -43,8 +43,8 @@ loop epic dry='':
     owner_approved() { local t; t=$(gh api "repos/$R/issues/$1/timeline" --paginate --jq '[.[]|select(.event=="labeled" and .label.name=="owner:approved" and ((" "+.actor.login+" ")|inside(env.TRUST)))|.created_at]|last // empty'); [ -n "$t" ] || return 1
       local ed; ed=$(gh api graphql -F o='{owner}' -F r='{repo}' -F n="$1" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(first:50){nodes{editor{login}createdAt}}}}}' --jq ".data.repository.issue.userContentEdits.nodes[]|select(.createdAt>\"$t\")|.editor.login") || return 1 # fail closed: an error body is not a list of editors
       for e in $ed; do trusted "$e" || return 1; done; }
-    reviewer_args() { local f p # Opus for a path in the gated-paths file, else Sonnet
-      for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_OPUS"; return; }; done; done; echo "$REVIEWER_ARGS_SONNET"; }
+    reviewer_args() { local f p # the strong tier for a path in the gated-paths file, else the standard tier
+      for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_STRONG"; return; }; done; done; echo "$REVIEWER_ARGS"; }
     [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }; COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }
     read -r BN BO < <(gh repo view --json projectsV2 --jq '.projectsV2.Nodes[0]|select(.)|"\(.number) \(.resourcePath|split("/")[2])"' 2>/dev/null) # the first linked board, if any
     card() { local u; [ -n "${BN:-}" ] || return 0; u=$(gh issue view "$n" --json url --jq .url) && gh project item-add "$BN" --owner "$BO" --url "$u" >/dev/null 2>&1 \
@@ -59,7 +59,7 @@ loop epic dry='':
       [ "$1" = reviewer ] && c='Loop contract (it overrides any brief, CLI or review-post step above): post your verdict only as the PR comment named below, not through review-post and with no agent-review marker; never edit or push.'
       { cat "$PROMPTS/$1.md"; printf '\n## Task\n%s\n\n%s\n' "$2" "$c"
         [ -n "$FIX_CMD" ] && printf 'Fix: run `%s` before the gate; never hand-edit formatting.\n' "$FIX_CMD"
-        { local_gate && printf 'Gate: `%s`.' "$VERIFY_CMD" || printf 'Gate: %s; never run `%s` here: CI'"'"'s %s check runs it after the push.' "$([ -n "$CHECK_CMD" ] && echo "\`$CHECK_CMD\`" || echo 'the focused tests the change touches')" "$VERIFY_CMD" "$VERIFY_CHECK"; printf ' The loop pushes, opens the PR and posts the cost comment; you do not.\n'; }; } >"$TASK"; }
+        { local_gate && printf 'Gate: `%s`.' "$VERIFY_CMD" || printf 'Gate: %s; never run `%s` here: CI'"'"'s %s check runs it after the push.' "$([ -n "$CHECK_CMD" ] && echo "\`$CHECK_CMD\`" || echo 'the focused tests the change touches')" "$VERIFY_CMD" "$VERIFY_CHECK"; printf ' The loop pushes, opens the PR and posts the cost comment; you do not.\n'; }; local usd; usd=$(grep -oE 'budget[a-z-]*[= ][0-9.]+' <<<"${3:-}" | grep -oE '[0-9.]+$' | tail -1) ; printf 'Limits: started %s; this session is stopped after %s%s. Plan to finish inside them; at a limit, hand back what is done and what is left.\n' "$(date -u +%H:%MZ)" "$( ((CAP_SECS % 60)) && echo "$CAP_SECS seconds" || echo "$((CAP_SECS / 60)) minutes")" "${usd:+ or at \$$usd spent}"; } >"$TASK"; }
     run() { local pid dog rc c # role args: a fresh session in the worktree, stopped at CAP_SECS
       (cd "$WT" && exec $AGENT_CMD $2) <"$TASK" >"$OUT" 2>&1 & pid=$!
       (sleep "$CAP_SECS"; kill $pid) >/dev/null 2>&1 & dog=$!; wait $pid; rc=$?; pkill -P $dog 2>/dev/null; kill $dog 2>/dev/null
@@ -117,7 +117,7 @@ loop epic dry='':
       if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
       else git show-ref -q --verify "refs/remotes/origin/$BR" && src=origin/$BR; git worktree add -q -b "$BR" "$WT" "$src" || exit 1; fi
       iss=$(gh issue view "$n" --json number,title,body --jq '"Issue #\(.number): \(.title)\n\n\(.body)"'); fb=$iss; say "slice #$n: implementer on $BR"; card 'In progress'
-      for round in 1 2; do bad=''; task implementer "$fb"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
+      for round in 1 2; do bad=''; task implementer "$fb" "$IMPLEMENTER_ARGS"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
         [ "$(git -C "$WT" rev-list --count "${base:-origin/$DEF}..HEAD")" -gt 0 ] || stop "the implementer made no commit"
         head=$(git -C "$WT" rev-parse HEAD); [ "$head" != "$prev" ] || stop "no fix commit on ${head:0:8}"; prev=$head
         ci_slot; git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
@@ -125,7 +125,7 @@ loop epic dry='':
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
         post; checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it.$(faillog)"; bad=1;; esac
         rc=0; if [ -z "$bad" ] && [ -n "$REVIEW_CMD" ]; then say "reviewer: $REVIEW_CMD $PR"; bash -c "$REVIEW_CMD $PR" || { rc=$?; say "REVIEW_CMD approved nothing (exit $rc)"; }; [ -n "$(verdict "$head" .body)" ] || stop "REVIEW_CMD posted no verdict on ${head:0:8}; rerun to review it again" unlabelled
-        elif [ -z "$bad" ]; then args=$(reviewer_args "$PR"); task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings."; say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post; fi; if [ -z "$bad" ]; then
+        elif [ -z "$bad" ]; then args=$(reviewer_args "$PR"); task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings." "$args"; say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post; fi; if [ -z "$bad" ]; then
           [ $rc = 0 ] && approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }
           fb="$iss"$'\n\n'"Fix every finding, Nits included:"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
