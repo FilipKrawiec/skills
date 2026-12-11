@@ -73,7 +73,7 @@ findings" ;;
     issue=$(echo "$prompt" | sed -n 's/^Issue #\\([0-9]*\\):.*/\\1/p' | head -1)
     printf '%s' "$prompt" > "$AGENT_LOG.implementer-prompt"
     echo "implementer issue=$issue args=$*" >> "$AGENT_LOG"
-    [ -n "$FAKE_LEAK" ] && echo "simulator SIM-$issue" >> "$FAKE_LEAK"
+    [ -n "$FAKE_LEAK" ] && printf 'simulator SIM-%s\\nemulator emulator-%s\\n' "$issue" "$issue" >> "$FAKE_LEAK"
     [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
     [ -n "$FAKE_ONCE" ] && [ -e "$AGENT_LOG.once" ] && { echo "cost: 0.25"; exit 0; }
     touch "$AGENT_LOG.once"
@@ -436,21 +436,29 @@ const leaky = (t, root = mkdtempSync(join(tmpdir(), 'res-'))) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const list = join(root, 'running'); const released = join(root, 'released');
   writeFileSync(list, 'simulator USER-OWN\n');
-  return { list, released, env: { FAKE_LEAK: list, RESOURCES_CMD: `cat ${list}`, RELEASE_CMD: `echo "$1 $2" >> ${released}; grep -vxF "$1 $2" ${list} > ${list}.t; mv ${list}.t ${list}` } };
+  return { list, released, env: { FAKE_LEAK: list, RESOURCES_CMD: `cat ${list}`, RELEASE_CMD: `cat >/dev/null; echo "$1 $2" >> ${released}; grep -vxF "$1 $2" ${list} > ${list}.t; mv ${list}.t ${list}` } };
 };
 
-test('a simulator an implementer leaves running is stopped after its session and logged; one running before it is left alone', t => {
+test('every simulator and emulator an implementer leaves running is stopped after its session and logged, even by a RELEASE_CMD that reads stdin; one running before it is left alone', t => {
   const { run, gh } = scratch(t); const r = leaky(t);
   assert.equal(run(['100'], r.env).status, 0);
-  assert.deepEqual(readFileSync(r.released, 'utf8').trim().split('\n'), ['simulator SIM-201', 'simulator SIM-202']);
+  assert.deepEqual(readFileSync(r.released, 'utf8').trim().split('\n'), ['emulator emulator-201', 'simulator SIM-201', 'emulator emulator-202', 'simulator SIM-202']);
   assert.equal(readFileSync(r.list, 'utf8'), 'simulator USER-OWN\n');
   assert.match(gh().prs[0].comments.map(c => c.body).join('\n'), /implementer left simulator SIM-201 running; the loop stopped it/);
 });
 
 test('a session stopped at its cap still has what it started released', t => {
   const { run } = scratch(t); const r = leaky(t);
-  assert.notEqual(run(['100'], { ...r.env, FAKE_SLEEP: '30', CAP_SECS: '1' }).status, 0);
-  assert.equal(readFileSync(r.released, 'utf8').trim(), 'simulator SIM-201');
+  const out = run(['100'], { ...r.env, FAKE_SLEEP: '30', CAP_SECS: '1' });
+  assert.notEqual(out.status, 0);
+  assert.equal(readFileSync(r.released, 'utf8').trim(), 'emulator emulator-201\nsimulator SIM-201');
+  assert.match(out.stdout, /implementer left simulator SIM-201 running; the loop stopped it/);
+});
+
+test('a simulator a REVIEW_CMD leaves running is stopped after it too', t => {
+  const { run } = scratch(t, { subIssues: [201] }); const r = leaky(t);
+  const out = run(['100'], { ...r.env, REVIEW_CMD: `echo "simulator REVIEW-SIM" >> ${r.list}; ${reviewCommand(['approved'])}` });
+  assert.match(out.stdout, /REVIEW_CMD left simulator REVIEW-SIM running; the loop stopped it/);
 });
 
 test('a resource the loop cannot stop is reported, not hidden', t => {
