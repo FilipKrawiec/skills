@@ -10,7 +10,9 @@ Run once per delivered epic, never per PR. Read its merged PRs: review threads, 
 
 A lesson needs two linked occurrences or the owner's request; a revert needs one. Otherwise observe only.
 
-Turn each lesson into one change, the cheapest preventing it:
+When a lesson is shallow work (a skipped case, a thin review) rather than a missing rule, first raise the role's effort or tier in the project's agent arguments and observe the next epic: a capable model told more often only spends more.
+
+Otherwise turn each lesson into one change, the cheapest preventing it:
 
 1. A **lint** or existing gate, when a tool can catch it.
 2. A **gotcha** line in the project's rules, when only people can.
