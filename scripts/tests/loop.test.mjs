@@ -73,6 +73,7 @@ findings" ;;
     issue=$(echo "$prompt" | sed -n 's/^Issue #\\([0-9]*\\):.*/\\1/p' | head -1)
     printf '%s' "$prompt" > "$AGENT_LOG.implementer-prompt"
     echo "implementer issue=$issue args=$*" >> "$AGENT_LOG"
+    [ -n "$FAKE_LEAK" ] && printf 'simulator SIM-%s\\nemulator emulator-%s\\n' "$issue" "$issue" >> "$FAKE_LEAK"
     [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
     [ -n "$FAKE_ONCE" ] && [ -e "$AGENT_LOG.once" ] && { echo "cost: 0.25"; exit 0; }
     touch "$AGENT_LOG.once"
@@ -116,7 +117,7 @@ function scratch(t, state = {}) {
   const issue = (number, title) => ({ number, title, body: `Do ${title}`, state: 'open' });
   const initial = { issues: { 100: issue(100, 'epic'), 201: issue(201, 'first'), 202: issue(202, 'second') }, subIssues: [201, 202], blockedBy: { 202: [201] }, prs: [], requiredChecks: [], checksFail: false, ...state };
   writeFileSync(file, JSON.stringify(initial));
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS: 'standard-args', REVIEWER_ARGS_STRONG: 'strong-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none' };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS: 'standard-args', REVIEWER_ARGS_STRONG: 'strong-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none', RESOURCES_CMD: ':' };
   delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
   const run = (args = ['100'], extra = {}, opts = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: Object.fromEntries(Object.entries({ ...env, ...extra }).filter(([, v]) => v !== undefined)), encoding: 'utf8', ...opts });
   const gh = () => JSON.parse(readFileSync(file, 'utf8'));
@@ -428,6 +429,42 @@ test('a session that overruns the cap is stopped', t => {
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /implementer failed or hit its cap/);
   assert.equal(log().length, 1);
+});
+
+// Fake resources: $FAKE_LEAK lists what runs, one `<kind> <id>` per line; releasing one removes it and logs it.
+const leaky = (t, root = mkdtempSync(join(tmpdir(), 'res-'))) => {
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const list = join(root, 'running'); const released = join(root, 'released');
+  writeFileSync(list, 'simulator USER-OWN\n');
+  return { list, released, env: { FAKE_LEAK: list, RESOURCES_CMD: `cat ${list}`, RELEASE_CMD: `cat >/dev/null; echo "$1 $2" >> ${released}; grep -vxF "$1 $2" ${list} > ${list}.t; mv ${list}.t ${list}` } };
+};
+
+test('every simulator and emulator an implementer leaves running is stopped after its session and logged, even by a RELEASE_CMD that reads stdin; one running before it is left alone', t => {
+  const { run, gh } = scratch(t); const r = leaky(t);
+  assert.equal(run(['100'], r.env).status, 0);
+  assert.deepEqual(readFileSync(r.released, 'utf8').trim().split('\n'), ['emulator emulator-201', 'simulator SIM-201', 'emulator emulator-202', 'simulator SIM-202']);
+  assert.equal(readFileSync(r.list, 'utf8'), 'simulator USER-OWN\n');
+  assert.match(gh().prs[0].comments.map(c => c.body).join('\n'), /implementer left simulator SIM-201 running; the loop stopped it/);
+});
+
+test('a session stopped at its cap still has what it started released', t => {
+  const { run } = scratch(t); const r = leaky(t);
+  const out = run(['100'], { ...r.env, FAKE_SLEEP: '30', CAP_SECS: '1' });
+  assert.notEqual(out.status, 0);
+  assert.equal(readFileSync(r.released, 'utf8').trim(), 'emulator emulator-201\nsimulator SIM-201');
+  assert.match(out.stdout, /implementer left simulator SIM-201 running; the loop stopped it/);
+});
+
+test('a simulator a REVIEW_CMD leaves running is stopped after it too', t => {
+  const { run } = scratch(t, { subIssues: [201] }); const r = leaky(t);
+  const out = run(['100'], { ...r.env, REVIEW_CMD: `echo "simulator REVIEW-SIM" >> ${r.list}; ${reviewCommand(['approved'])}` });
+  assert.match(out.stdout, /REVIEW_CMD left simulator REVIEW-SIM running; the loop stopped it/);
+});
+
+test('a resource the loop cannot stop is reported, not hidden', t => {
+  const { run } = scratch(t); const r = leaky(t);
+  const out = run(['100'], { ...r.env, RELEASE_CMD: 'exit 1' });
+  assert.match(out.stdout, /implementer left simulator SIM-201 running; the loop could not stop it/);
 });
 
 test('one identity runs every session: no token is handed to any role, and the loop names no reviewer account variable', t => {
