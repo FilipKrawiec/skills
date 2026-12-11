@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: Use when the owner wants to prototype, spike or try an idea fast: skip tests, review and phases, iterate with Haiku and Sonnet subagents, then hand the result to `spec` and `build` for real delivery.
+description: Use when the owner wants to prototype, spike or try an idea fast: skip tests, review and phases, iterate fast with cheap subagents, then hand the result to `spec` and `build` for real delivery.
 allowed-tools: Skill Agent Read Edit Write Bash
 ---
 
@@ -17,7 +17,7 @@ State in one line the question it answers (does this interaction feel right, can
 ## 2. Iterate
 
 - Skip `tdd`, `architecture`, the verify gate, review and the loop. Hardcode, fake data and copy freely. Run a test only when it is the fastest way to see the result.
-- Delegate the work to subagents: Haiku for search, scaffolding, mechanical edits and running the app; Sonnet for real code and judgement calls. Run independent tries in parallel. Use another model only when the owner names one. The main session only steers and decides.
+- Delegate the work to subagents: the cheapest tier for search, scaffolding, mechanical edits and running the app; the standard tier for real code and judgement calls. Run independent tries in parallel. Use a stronger tier only when the owner asks for one. The main session only steers and decides.
 - Each round: change, run it, show the result in one or two lines (a screenshot, output or URL), then take the next direction. Attended, the owner picks it; AFK, pick the most promising one yourself.
 - After each round that works, commit and push the branch so a lost session can resume. Never open a PR from it.
 
