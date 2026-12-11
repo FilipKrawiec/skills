@@ -65,7 +65,7 @@ loop epic dry='':
       (sleep "$CAP_SECS"; kill $pid) >/dev/null 2>&1 & dog=$!; wait $pid; rc=$?; pkill -P $dog 2>/dev/null; kill $dog 2>/dev/null; reap "$1" "$snap"
       c=$(jq -rs 'last|select(type=="object" and (.total_cost_usd//0)>0)|"\(.total_cost_usd) \(.usage.input_tokens//0) \(.usage.output_tokens//0) \(.usage.cache_read_input_tokens//0) \(.usage.cache_creation_input_tokens//0)"' "$OUT" 2>/dev/null) # the agent's JSON result
       [ -n "$c" ] || c=$(grep -oiE 'cost[a-z_]*["=: $]+[0-9]+(\.[0-9]+)?' "$OUT" | tail -1 | grep -oE '[0-9.]+$' | grep -vE '^0+(\.0*)?$') # a zero is no cost; text fallback, for another agent command
-      COSTS+=("$1 ${c:-unreported}"); while read -r c; do say "$1 reported $c"; done < <(grep -oE 'problem: [^"\\]+' "$OUT" | grep -v '<what>' | sort -u); return $rc; } # a broken task or environment, from text or JSON output
+      COSTS+=("$1 ${c:-unreported}"); while read -r c; do say "$1 reported $c"; done < <(grep -oE '(^|\\n)problem: [^"\\]+' "$OUT" | sed 's/^\\n//' | grep -v '<what>' | sort -u); return $rc; } # a broken task or environment, from text or JSON output
     verdict() { gh pr view "$PR" --json comments --jq "[.comments[]|select(.body|startswith(\"<!-- loop:verdict head=$1 \"))|select(env.PUB!=\"true\" or ((\" \"+.author.login+\" \")|inside(env.TRUST)))]|last // empty|$2"; }
     approved() { local tok # the verdict for this head
       read -r _ _ _ tok _ < <(verdict "$1" '.body|split("\n")[0]'); [ "${tok:-}" = approved ]; }; busy() { [ "$(gh pr checks "$PR" --json bucket --jq 'any(.[]; .bucket=="pending")' 2>/dev/null)" = true ]; } # any PR check queued or running

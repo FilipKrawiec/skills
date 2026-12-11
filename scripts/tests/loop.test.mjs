@@ -273,10 +273,12 @@ test('a problem a session reports, as text or inside its JSON result, reaches th
   }
 });
 
-test('a session that reports no problem adds no problem line', t => {
-  const { run, gh } = scratch(t, { subIssues: [201] });
-  assert.equal(run().status, 0);
-  assert.doesNotMatch(gh().prs[0].comments.find(c => c.body.startsWith('loop run log')).body, /reported/);
+test('only a line that starts with problem: is a report: mid-line text and the echoed instruction add none', t => {
+  for (const extra of [{}, { FAKE_TEXT: 'no problem: tests pass\nlint problem: unused x' }, { FAKE_TEXT: 'add a line `problem: <what>` to your hand-back' }, { FAKE_JSON: JSON.stringify({ type: 'result', result: 'done, no problem: all green', total_cost_usd: 1 }) }]) {
+    const { run, gh } = scratch(t, { subIssues: [201] });
+    assert.equal(run(['100'], extra).status, 0);
+    assert.doesNotMatch(gh().prs[0].comments.find(c => c.body.startsWith('loop run log')).body, /reported/, JSON.stringify(extra));
+  }
 });
 
 test('a reviewer that never approves leaves the PR labelled after one fix round, and the loop stops on that slice', t => {
