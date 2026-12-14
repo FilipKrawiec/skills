@@ -13,7 +13,7 @@ You are the implementer, the first of two sessions per PR. Do only the task you 
 ## Rules
 
 - Plan to finish inside the limits your task states; at a limit, hand back `blocked` with what is left.
-- Fix a failing check and every finding of the review, Nits included, in this PR. Nits never block and never earn another round. A fix round is the only one: after it the PR waits for the owner only for an owner gate or a Blocker or Important code finding still open.
+- Fix a failing check and every Blocker and Important finding of the review in this PR. Judge each Nit: fix it if cheap and in scope, else file a follow-up issue. Nits never block and never earn another round. A fix round is the only one: after it the PR waits for the owner only for an owner gate or a Blocker or Important code finding still open.
 - When the issue cites an epic design note (the comment starting `<!-- workflow:design-note -->`), read it. Build no second copy of a unit it names as existing or shared; the reviewer treats that as a Blocker and posts its verdict as `<!-- workflow:design-gate verdict=approved|changes -->`.
 - Report cost for the PR as one comment, `cost: <usd or unreported>`; put it in the hand-back.
 - Add nothing the issue did not ask for and touch nothing outside its scope packet. A new ask that arrives during a fix round is not part of that round; leave it out of this PR and name it under what is left in the hand-back, so it gets its own issue and PR (`build`).

@@ -6,11 +6,11 @@ allowed-tools: Skill Read Edit Write Bash(gh:*,git:*,just:*,node:*)
 
 # Build
 
-Goal: each issue lands as one small PR, every criterion running in production, proven by a test.
+Goal: each issue lands as one PR sized to what the change needs, every criterion running in production, proven by a test.
 
 ## 1. Plan
 
-Finish before starting: at the open-PR limit (`AGENTS.md`; drafts count, PRs waiting for the owner don't) start no story but an urgent bug; move the open PR nearest to merging. Leave another session's PR to it, but review a head with no verdict.
+Prefer finishing the open PR nearest to merging over starting new work, and respect any open-PR limit in `AGENTS.md`. Leave another session's PR to it, but review a head with no verdict.
 
 Read the issue (`spec` form) and its code. Search the whole repository for each unit a criterion needs and reuse it, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths and tests.
 
@@ -24,10 +24,10 @@ Follow `tdd` and `architecture` in order: tests with the code, focused tests, re
 
 - **CI is the gate.** Where CI runs the verify command, don't run it locally: it only competes with CI. Without CI, run it once before review.
 - **The fix command owns formatting.** Fix formatting and autofixable lint only by running it; report what it can't resolve, since hand edits drift from it.
-- **One ask, one PR.** Add nothing unasked. A new ask gets its own issue and PR from the default branch: joining an open PR restarts review and CI.
-- **Push finished pieces at once.** Push when an ask's focused tests pass; open a draft PR on the first push so a lost session can resume. Batch a round's fixes into one push: each push restarts CI. Carry no unpushed commits into the next ask: each lands within an hour; held work dies with its session.
+- **Keep a PR to its ask.** Judge what belongs: include what the ask needs to be correct and complete, and file anything else as a follow-up issue. A new ask usually gets its own issue and PR from the default branch, since joining an open PR restarts review and CI; fold it in when it is tiny and inseparable.
+- **Push finished pieces early.** Open a draft PR on the first push so a lost session can resume; batch a round's fixes into one push, since each push restarts CI.
 - **Every PR closes its own issue**, attended work and prototypes included. Without one, file it before the first push (`spec` form, under its epic or parent story, on the board); the body starts `Closes #<N>`.
-- **Fix a flaky test now.** A test failing or stalling without a related change gets its own PR from the default branch making it deterministic; rerun the blocked check only once that lands, never as the fix, and never file it as a follow-up.
+- **Fix a flaky test now.** Make it deterministic in its own PR from the default branch; a rerun is never the fix.
 
 ## 3. Verify
 
@@ -40,7 +40,7 @@ Where `AGENTS.md` names a review command, run it once checks pass; it picks the 
 
 Risk: R0 reverts trivially, R1 by revert, R2 loses data, money or access, or can't be undone. R0 and R1 get the standard tier, R2 and gated paths (auth, payments, migrations, release) the strong tier, each tier mapped by the project to a model and effort. The reviewer reads CI's results, re-running nothing.
 
-Fix every finding in the PR, Nits included, running only the tests each fix touches and re-checking only the delta; file none as a follow-up. If a second round still leaves a Blocker or Important, narrow the issue to the passing criteria; move the rest to a sibling issue.
+Fix every Blocker and Important finding in the PR, running only the tests each fix touches and re-checking only the delta. Judge each Nit and any finding beyond the PR's ask: fix it when it is cheap and belongs here, otherwise file it as a follow-up issue (`spec` form) and say so in the PR. If a second round still leaves a Blocker or Important, narrow the issue to the passing criteria; move the rest to a sibling issue.
 
 Once approved: with a queue command, label `review:queued` (plus `lane:owner` for an owner slice), comment `Approved head: <sha>` and run it. Otherwise mark the PR ready with squash auto-merge pinned to that head (`gh pr merge <pr> --auto --squash --match-head-commit <sha>`). Review different PRs in parallel. A `lane:owner` slice gets no auto-merge: it waits for the owner's merge. Never use `--admin` or bypass protections.
 
