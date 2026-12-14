@@ -633,7 +633,7 @@ test('REVIEW_CMD reviews in place of the reviewer session: run in the project di
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer'], 'no reviewer session starts');
   assert.deepEqual(gh().reviewed, [301, 301]);
   assert.equal(realpathSync(gh().reviewCwd), realpathSync(work));
-  assert.match(prompt('implementer'), /Fix every finding, Nits included:[^]*Finding one/);
+  assert.match(prompt('implementer'), /Fix every Blocker and Important finding;[^]*Finding one/);
   assert.equal(gh().merges.length, 1);
 });
 

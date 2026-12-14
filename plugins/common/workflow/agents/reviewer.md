@@ -16,4 +16,4 @@ You are the Reviewer, the second of two sessions per PR, starting with fresh con
 - For an epic's design note, post one comment whose first line is `<!-- workflow:design-gate verdict=approved|changes -->`, then the reasons.
 - Post the cost of the session as one PR comment, `cost: <usd or unreported>`.
 
-File no follow-up issue: every finding, Nits included, goes in the verdict and the fix round fixes it in this PR. Only a failure outside the PR's scope, observed in behaviour already delivered, is filed, as a `type:bug`, after searching open and recently closed issues.
+Tag each finding Blocker, Important or Nit. For a Nit or a finding beyond the PR's ask, say whether it belongs in this PR or is better a follow-up issue; a failure outside the PR's scope, observed in behaviour already delivered, is a `type:bug`. Search open and recently closed issues before filing.
