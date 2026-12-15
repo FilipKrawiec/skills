@@ -1,6 +1,6 @@
 # Thin delivery loop: `just loop <epic>` takes each open slice of an epic, in blocked-by order, through an implementer session and a fresh reviewer session ($AGENT_CMD
 # reads the prompt on stdin) to a PR marked ready, then enables squash auto-merge on it: GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL
-# on the slice, leaves the PR ready for the owner to merge. VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is
+# on the slice, leaves the PR ready for the owner to merge. ASSIGNEE (default: the repository owner) is assigned each PR it opens. VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is
 # optional and run before the gate. CHECK_CMD (optional, else the focused tests) is the implementer's gate where CI runs VERIFY_CMD; only REQUIRED_CHECKS=none runs it
 # locally. While no required check is reported the loop waits as long as any PR check is pending, up to CHECK_WAIT_SECS (3600); CHECK_POLLS (60) counts only polls with
 # nothing pending. A required check never reported stops the slice (`no required check reported`) with its PR a draft and unlabelled, so a rerun resumes it. `just loop
@@ -122,7 +122,7 @@ loop epic dry='':
         head=$(git -C "$WT" rev-parse HEAD); [ "$head" != "$prev" ] || stop "no fix commit on ${head:0:8}"; prev=$head
         ci_slot; git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
-        [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$')
+        [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$'); gh pr edit "$PR" --add-assignee "${ASSIGNEE:-$(gh repo view --json owner --jq .owner.login)}" >/dev/null 2>&1 || true
         post; checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it.$(faillog)"; bad=1;; esac
         rc=0; if [ -z "$bad" ] && [ -n "$REVIEW_CMD" ]; then say "reviewer: $REVIEW_CMD $PR"; snap=$(resources); bash -c "$REVIEW_CMD $PR" || { rc=$?; say "REVIEW_CMD approved nothing (exit $rc)"; }; reap REVIEW_CMD "$snap"; [ -n "$(verdict "$head" .body)" ] || stop "REVIEW_CMD posted no verdict on ${head:0:8}; rerun to review it again" unlabelled
         elif [ -z "$bad" ]; then args=$(reviewer_args "$PR"); task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings." "$args"; say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post; fi; if [ -z "$bad" ]; then

@@ -20,7 +20,7 @@ const out = json => { const jq = flag('--jq'); if (!jq) return console.log(JSON.
 const login = process.env.GH_LOGIN || 'solo';
 const pr = n => s.prs.find(p => p.number === Number(n));
 const [c1, c2] = pos;
-if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE', projectsV2: { Nodes: s.projects || [] } });
+if (c1 === 'repo') out({ nameWithOwner: 'o/r', owner: { login: 'repo-owner' }, defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE', projectsV2: { Nodes: s.projects || [] } });
 else if (c1 === 'project') { // a board: item-add puts the issue's card on it, item-edit sets its Status by option name
   s.projectCalls = (s.projectCalls || 0) + 1; save();
   const board = (s.projects || []).find(p => p.number === Number(pos[2]) && p.resourcePath.split('/')[2] === flag('--owner')); const url = flag('--url'); const cards = s.cards = s.cards || {};
@@ -52,7 +52,7 @@ else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { // until 
   out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else process.exit(s.checksFail ? 1 : 0); }
 else if (c1 === 'run' && c2 === 'view' && a.includes('--log-failed')) { const log = (s.runLogs || {})[pos[2]]; if (log === undefined) process.exit(1); process.stdout.write(log); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
-else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
+else if (c1 === 'pr' && c2 === 'edit') { if (flag('--add-label')) pr(pos[2]).labels.push(flag('--add-label')); if (flag('--add-assignee')) pr(pos[2]).assignee = flag('--add-assignee'); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
 else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; (s.events = s.events || []).push('ready ' + pos[2]); save(); }
 else { s.unexpected = (s.unexpected || []).concat([a.join(' ')]); save(); process.exit(1); }
@@ -783,6 +783,20 @@ test('a failing QUEUE_CMD is logged, not fatal: every slice is still delivered a
   assert.equal(log().filter(l => l.startsWith('implementer')).length, 2);
   assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[false, ['review:queued']], [false, ['review:queued']]]);
   assert.equal(gh().merges, undefined);
+});
+
+test('the loop assigns its PR to ASSIGNEE', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { ASSIGNEE: 'octo' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().prs[0].assignee, 'octo');
+});
+
+test('the loop assigns its PR to the repository owner when ASSIGNEE is unset', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().prs[0].assignee, 'repo-owner');
 });
 
 test('QUEUE_CMD defaults to off: the loop marks its PR ready itself and never lists the queue', t => {
