@@ -20,7 +20,7 @@ const out = json => { const jq = flag('--jq'); if (!jq) return console.log(JSON.
 const login = process.env.GH_LOGIN || 'solo';
 const pr = n => s.prs.find(p => p.number === Number(n));
 const [c1, c2] = pos;
-if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE', projectsV2: { Nodes: s.projects || [] } });
+if (c1 === 'repo') out({ nameWithOwner: 'o/r', owner: { login: 'repo-owner' }, defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE', projectsV2: { Nodes: s.projects || [] } });
 else if (c1 === 'project') { // a board: item-add puts the issue's card on it, item-edit sets its Status by option name
   s.projectCalls = (s.projectCalls || 0) + 1; save();
   const board = (s.projects || []).find(p => p.number === Number(pos[2]) && p.resourcePath.split('/')[2] === flag('--owner')); const url = flag('--url'); const cards = s.cards = s.cards || {};
@@ -790,6 +790,13 @@ test('the loop assigns its PR to ASSIGNEE', t => {
   const r = run(['100'], { ASSIGNEE: 'octo' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(gh().prs[0].assignee, 'octo');
+});
+
+test('the loop assigns its PR to the repository owner when ASSIGNEE is unset', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().prs[0].assignee, 'repo-owner');
 });
 
 test('QUEUE_CMD defaults to off: the loop marks its PR ready itself and never lists the queue', t => {
