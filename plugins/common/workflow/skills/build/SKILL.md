@@ -26,7 +26,7 @@ Follow `tdd` and `architecture` in order: tests with the code, focused tests, re
 - **The fix command owns formatting.** Fix formatting and autofixable lint only by running it; report what it can't resolve, since hand edits drift from it.
 - **One PR per finished outcome.** Each push restarts CI, which every PR waits for. Commit finished pieces locally and push once the outcome is complete and its focused tests pass, so related changes ship in one PR, not a chain of small ones; split only where `spec` says an outcome needs several. Keep the outcome's needs in it and file anything else as a follow-up issue.
 - **A PR under check takes only its fixes.** Once its checks start, push only fixes for its failures, conflicts and review findings, batched into one push; a new ask goes to a new PR from the default branch.
-- **Every PR closes its own issue**, attended work and prototypes included. Without one, file it before the first push (`spec` form, under its epic or parent story, on the board); the body starts `Closes #<N>`.
+- **Every PR closes its own issue**, attended work and prototypes included. Without one, file it before the first push (`spec` form, under its epic or parent story, on the board); the body starts `Closes #<N>` (a non-epic issue closed without a closing PR fails `ship`; only an epic, closed once its slices merge, goes without).
 - **Fix a flaky test now.** Make it deterministic in its own PR from the default branch; a rerun is never the fix.
 
 ## 3. Verify
