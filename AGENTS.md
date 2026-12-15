@@ -7,6 +7,7 @@ active_skills:
   - ship
   - improve
   - prototype
+  - teach-me
 
 build_tools:
   just:
