@@ -20,10 +20,12 @@ function scratch(t, state = {}, { gated = true } = {}) {
   const s = { state: 'OPEN', board: '7 o', items: [{}], ...state };
   writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
 const a = process.argv.slice(2), s = ${JSON.stringify(s)};
-if (a[0] === 'project') require('fs').appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n');
+if (a[0] === 'project' && s.cardFails) process.exit(1);
+else if (a[0] === 'project') require('fs').appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n');
 else if (a[0] === 'repo') console.log(s.board);
-else if (s.fails) process.exit(1);
-else console.log(JSON.stringify({ state: s.state, url: 'u', projectItems: s.items }));
+else if (s.fails || (a[0] === 'pr' && !s.pr)) process.exit(1);
+else if (a[0] === 'pr') console.log(s.pr);
+else console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', projectItems: s.items }));
 `);
   chmodSync(join(bin, 'gh'), 0o755);
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
@@ -71,4 +73,35 @@ test('a PR whose body closes no issue is refused', t => {
 test('a PR for an issue that is not on the board is refused; an unreadable issue is not', t => {
   assert.equal(scratch(t, { items: [] }).pr('gh pr create --body "Closes #3"'), 2);
   assert.equal(scratch(t, { fails: true }).pr('gh pr create --body "Closes #3"'), 0);
+});
+
+test('`start` records the issue though the card or `gh` fails, never on the default branch or for a PR number', t => {
+  for (const state of [{ cardFails: true }, { fails: true }]) {
+    const s = scratch(t, state);
+    assert.equal(s.start('12').status, 0);
+    assert.equal(s.edit(), 0);
+  }
+  assert.equal(scratch(t, { url: 'https://github.com/o/r/pull/12' }).start('12').status, 2);
+  const main = scratch(t);
+  main.git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  assert.equal(main.start('12').status, 2);
+});
+
+test('a branch checked out afresh takes the issue its PR closes', t => {
+  const s = scratch(t, { pr: '8' });
+  assert.equal(s.edit(), 0);
+  assert.equal(s.git('config', 'branch.work.issue'), '8');
+});
+
+test('the command is read as the shell would run it', t => {
+  const s = scratch(t);
+  for (const refused of ['gh pr new --fill', 'gh -R o/r pr create --fill', 'if true; then gh pr create --fill; fi', 'timeout 60 gh pr create --fill']) {
+    assert.equal(s.pr(refused), 2, refused);
+  }
+  writeFileSync(join(s.repo, 'b b.md'), 'Closes #3\n');
+  for (const allowed of ['gh pr comment 5 --body "usage (gh pr create) fails"', 'echo "a | gh pr create"',
+    'git commit -F msg.txt && gh pr create --body-file "b b.md"', 'gh pr create --body-file "$B"',
+    'gh pr create --body "Closes https://github.com/o/r/issues/3"']) {
+    assert.equal(s.pr(allowed), 0, allowed);
+  }
 });
