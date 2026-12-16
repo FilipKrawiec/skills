@@ -47,7 +47,7 @@ A third-party marketplace does not update itself unless told to. Declare it with
 { "extraKnownMarketplaces": { "skills": { "source": { "source": "github", "repo": "FilipKrawiec/skills" }, "autoUpdate": true } } }
 ```
 
-A session loads plugin versions when it starts, so restart it (or run `/reload-plugins`) after an update. Plugins added on claude.ai load beside these in the desktop app: remove any older copy there (the former `filipkrawiec-*` names), or its skills can be picked instead.
+A session loads plugin versions when it starts, so restart it (or run `/reload-plugins`) after an update. Plugins added on claude.ai load beside these in the desktop app: remove any older or renamed copy there, or its skills can be picked instead.
 
 Then check out this repository once, anywhere, for the loop files; the later steps call that checkout `$LIB`:
 
