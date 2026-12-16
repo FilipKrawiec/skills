@@ -49,7 +49,7 @@ else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
 else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { // until call pendingFor a 'build' check that is not required is still running
   s.checkCalls = (s.checkCalls || 0) + 1; save(); const req = a.includes('--required'); const building = !req && s.checkCalls <= (s.pendingFor || 0) ? [{ name: 'build', bucket: 'pending' }] : [];
-  out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else process.exit(s.checksFail ? 1 : 0); }
+  out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else { s.watches = (s.watches || 0) + 1; save(); process.exit(s.checksFail || s.watches <= (s.failWatches || 0) ? 1 : 0); } }
 else if (c1 === 'run' && c2 === 'view' && a.includes('--log-failed')) { const log = (s.runLogs || {})[pos[2]]; if (log === undefined) process.exit(1); process.stdout.write(log); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
 else if (c1 === 'pr' && c2 === 'edit') { if (flag('--add-label')) pr(pos[2]).labels.push(flag('--add-label')); if (flag('--add-assignee')) pr(pos[2]).assignee = flag('--add-assignee'); save(); }
@@ -635,6 +635,18 @@ test('REVIEW_CMD reviews in place of the reviewer session: run in the project di
   assert.equal(realpathSync(gh().reviewCwd), realpathSync(work));
   assert.match(prompt('implementer'), /Fix every Blocker and Important finding;[^]*Finding one/);
   assert.equal(gh().merges.length, 1);
+});
+
+test('a failing check before the first verdict does not use up the review\'s fix round: a first verdict of changes still gets one', t => {
+  const failOnce = { subIssues: [201], requiredChecks: ['verify'], failWatches: 1 };
+  const fixed = scratch(t, failOnce);
+  const r = fixed.run(['100'], { REQUIRED_CHECKS: '', REVIEW_CMD: reviewCommand(['changes', 'approved']) });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fixed.log().length, 3, 'the check fix and the review fix each have a session');
+  assert.deepEqual([fixed.gh().merges.length, fixed.gh().prs[0].labels], [1, []]);
+  const never = scratch(t, failOnce);
+  assert.match(never.run(['100'], { REQUIRED_CHECKS: '', REVIEW_CMD: reviewCommand(['changes', 'changes']) }).stdout, /not approved after one fix round/);
+  assert.equal(never.log().length, 3, 'the review still gets only one fix round');
 });
 
 test('a REVIEW_CMD that posts no verdict on the head stops the slice, whatever it exits with, and starts no fix round', t => {

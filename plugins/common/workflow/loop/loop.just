@@ -117,7 +117,7 @@ loop epic dry='':
       if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
       else git show-ref -q --verify "refs/remotes/origin/$BR" && src=origin/$BR; git worktree add -q -b "$BR" "$WT" "$src" || exit 1; fi
       iss=$(gh issue view "$n" --json number,title,body --jq '"Issue #\(.number): \(.title)\n\n\(.body)"'); fb=$iss; say "slice #$n: implementer on $BR"; card 'In progress'
-      for round in 1 2; do bad=''; task implementer "$fb" "$IMPLEMENTER_ARGS"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
+      reviews=0; for round in 1 2 3; do bad=''; task implementer "$fb" "$IMPLEMENTER_ARGS"; run implementer "$IMPLEMENTER_ARGS" || { rc=$?; post; stop "implementer failed or hit its cap (exit $rc)"; }
         [ "$(git -C "$WT" rev-list --count "${base:-origin/$DEF}..HEAD")" -gt 0 ] || stop "the implementer made no commit"
         head=$(git -C "$WT" rev-parse HEAD); [ "$head" != "$prev" ] || stop "no fix commit on ${head:0:8}"; prev=$head
         ci_slot; git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
@@ -128,6 +128,6 @@ loop epic dry='':
         elif [ -z "$bad" ]; then args=$(reviewer_args "$PR"); task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings." "$args"; say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post; fi; if [ -z "$bad" ]; then
           [ $rc = 0 ] && approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }
           fb="$iss"$'\n\n'"Fix every Blocker and Important finding; also fix each Nit the review says belongs in this PR, and judge the other Nits (fix it if cheap and in scope, else file a follow-up issue):"$'\n'"$(verdict "$head" .body)"; fi
-        [ $round = 2 ] && stop "not approved after one fix round"; done
+        [ -n "$bad" ] || reviews=$((reviews+1)); [ $round = 1 ] || { [ $round = 2 ] && [ -z "$bad" ] && [ $reviews = 1 ] && ! approved "$head"; } || stop "not approved after one fix round"; done # a check fix before the first verdict does not use up the review's fix round
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done
     drain; for s in $slices; do [ -n "${DONE[$s]:-}" ] || echo "not delivered: #$s"; done; exit 0
