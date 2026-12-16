@@ -127,7 +127,7 @@ loop epic dry='':
         rc=0; if [ -z "$bad" ] && [ -n "$REVIEW_CMD" ]; then say "reviewer: $REVIEW_CMD $PR"; snap=$(resources); bash -c "$REVIEW_CMD $PR" || { rc=$?; say "REVIEW_CMD approved nothing (exit $rc)"; }; reap REVIEW_CMD "$snap"; [ -n "$(verdict "$head" .body)" ] || stop "REVIEW_CMD posted no verdict on ${head:0:8}; rerun to review it again" unlabelled
         elif [ -z "$bad" ]; then args=$(reviewer_args "$PR"); task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings." "$args"; say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post; fi; if [ -z "$bad" ]; then
           [ $rc = 0 ] && approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }
-          fb="$iss"$'\n\n'"Fix every Blocker and Important finding and each Nit the review says belongs in this PR; judge the other Nits (fix it if cheap and in scope, else file a follow-up issue):"$'\n'"$(verdict "$head" .body)"; fi
+          fb="$iss"$'\n\n'"Fix every Blocker and Important finding; also fix each Nit the review says belongs in this PR, and judge the other Nits (fix it if cheap and in scope, else file a follow-up issue):"$'\n'"$(verdict "$head" .body)"; fi
         [ $round = 2 ] && stop "not approved after one fix round"; done
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done
     drain; for s in $slices; do [ -n "${DONE[$s]:-}" ] || echo "not delivered: #$s"; done; exit 0
