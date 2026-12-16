@@ -10,6 +10,8 @@ Goal: each issue lands as one PR sized to what the change needs, every criterion
 
 ## 1. Plan
 
+**No work starts without an issue on the board.** Any change, whether asked in chat, handed to another session or noticed on the way, first gets its issue (`spec` form, under its epic or parent story): find it or file it before the first edit. Where the repository commits `.agents/issue-gate`, record it for the branch with the command the gate prints; it refuses edits until then, and a PR that closes no issue.
+
 Prefer finishing the open PR nearest to merging over starting new work, and respect any open-PR limit in `AGENTS.md`. Leave another session's PR to it, but review a head with no verdict.
 
 Read the issue (`spec` form) and its code. Search the whole repository for each unit a criterion needs and reuse it, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths and tests.
@@ -26,7 +28,7 @@ Follow `tdd` and `architecture` in order: tests with the code, focused tests, re
 - **The fix command owns formatting.** Fix formatting and autofixable lint only by running it; report what it can't resolve, since hand edits drift from it.
 - **One PR per finished outcome.** Each push restarts CI, which every PR waits for. Commit finished pieces locally and push once the outcome is complete and its focused tests pass, so related changes ship in one PR, not a chain of small ones; split only where `spec` says an outcome needs several. Keep the outcome's needs in it and file anything else as a follow-up issue.
 - **A PR under check takes only its fixes.** Once its checks start, push only fixes for its failures, conflicts and review findings, batched into one push; a new ask goes to a new PR from the default branch.
-- **Every PR closes its own issue**, attended work and prototypes included. Without one, file it before the first push (`spec` form, under its epic or parent story, on the board); the body starts `Closes #<N>` (a non-epic issue closed without a closing PR fails `ship`; only an epic, closed once its slices merge, or an issue closed as not planned or a duplicate, goes without).
+- **Every PR closes its own issue**, attended work and prototypes included. A PR delivering one part of an issue closes a sub-issue for that part; the body starts `Closes #<N>` (a non-epic issue closed without a closing PR fails `ship`; only an epic, closed once its slices merge, or an issue closed as not planned or a duplicate, goes without).
 - **Fix a flaky test now.** Make it deterministic in its own PR from the default branch; a rerun is never the fix.
 
 ## 3. Verify

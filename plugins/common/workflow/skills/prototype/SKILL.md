@@ -10,7 +10,7 @@ Speed of feedback beats rigour here. A prototype is evidence for a decision, nev
 
 ## 1. Frame
 
-State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. No issue, PR or board card yet.
+State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. File a short issue for the question first (on the board, per `build`); no PR.
 
 **Exit gate:** the question is written down.
 
@@ -25,7 +25,7 @@ State in one line the question it answers (does this interaction feel right, can
 
 ## 3. Hand off
 
-- **Drop:** report the finding in one line and delete the branch.
-- **Keep:** invoke `spec` to file the issue, or the epic for a larger outcome: the outcome and criteria the prototype proved, a UI spec from its screens, non-goals for what it faked, and the `proto/<slug>` branch linked as reference only. `build` then delivers it from the default branch, test-first; it reads the prototype and never merges or cherry-picks it. Delete the branch once `ship` closes the issue.
+- **Drop:** report the finding in one line, close the issue as not planned and delete the branch.
+- **Keep:** invoke `spec` to rewrite the issue, or file the epic for a larger outcome: the outcome and criteria the prototype proved, a UI spec from its screens, non-goals for what it faked, and the `proto/<slug>` branch linked as reference only. `build` then delivers it from the default branch, test-first; it reads the prototype and never merges or cherry-picks it. Delete the branch once `ship` closes the issue.
 
 Report a **Summary** (the answer, its evidence and the branch) and a **Decision** (the filed issue, or drop; "Nothing needed." when the owner already chose).
