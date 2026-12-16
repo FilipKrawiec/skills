@@ -36,7 +36,7 @@ Where `AGENTS.md` names a review command, run it once checks pass; it picks the 
 1. Trace each criterion to code that runs in production and to a test, read against it, that fails without it; when in doubt, remove the code and run that test. New behaviour with a missing or vacuous test is a Blocker.
 2. Check correctness: edge cases, failure paths, security, data loss, outside callers, slow patterns (per-item work, queries in loops, unbounded lists).
 3. Check fit with the repository's rules, citing `file:line`.
-4. Report verified defects only, tagged Blocker, Important or Nit. A Blocker or Important means `changes`; so does, on the PR's first verdict only, a Nit whose fix belongs in this PR, so it lands before the PR can merge. A metadata-only finding (body, title, labels, links) is a Nit with the corrected text, applied by the PR's owner before marking it ready; a body closing no issue gets one naming the issue.
+4. Report verified defects only, tagged Blocker, Important or Nit. A Blocker or Important means `changes`; so does, on the PR's first verdict only, a Nit whose fix belongs in this PR, so it lands before the PR can merge. A metadata-only finding (body, title, labels, links) is a Nit with the corrected text, applied by the PR's owner before marking it ready and never a reason for `changes`; a body closing no issue gets one naming the issue.
 
 Risk: R0 reverts trivially, R1 by revert, R2 loses data, money or access, or can't be undone. R0 and R1 get the standard tier, R2 and gated paths (auth, payments, migrations, release) the strong tier, each tier mapped by the project to a model and effort. The reviewer reads CI's results, re-running nothing.
 
