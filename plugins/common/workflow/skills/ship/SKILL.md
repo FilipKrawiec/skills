@@ -8,7 +8,7 @@ allowed-tools: Read Bash(gh:*,git:*,node:*,just:*)
 
 ## 1. Merged
 
-GitHub's auto-merge, once `verify` passes, or the owner's merge of a `lane:owner` PR is the merge. Never merge a PR yourself, merge with `--admin` or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. Report a red base with its culprit.
+GitHub's auto-merge, once `verify` passes, or the owner's merge of a `lane:owner` PR is the merge. Never merge a PR yourself, merge with `--admin` or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. A red default branch or scheduled run is work, not only a report: fix it ahead of other work without being asked, under a bug issue, unless the project's automation or another open PR already has it, and count it resolved only when that run is green again, since an untaken red run hides every later break behind it. Name its culprit.
 
 Where the project names a queue command, run it again after the merge, so any other approved, green PR merges too. A `lane:owner` PR is marked ready but its merge stays the owner's. A head pushed after its approval goes back through Build's verify step.
 
