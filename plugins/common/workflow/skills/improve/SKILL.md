@@ -18,6 +18,6 @@ Otherwise turn each lesson into one change, the cheapest preventing it:
 2. A **gotcha** line in the project's rules, when only people can.
 3. A **rule** in the owning skill, sharpening a line, never adding beside it.
 
-Audit the gates when CI slows or fails often: keep a gate only if it caught a real defect or review finding recently, and merge or drop the rest.
+At that run, when CI slowed or failed often during the epic, audit its gates: merge duplicates, and propose to the owner dropping each gate that caught no real defect or review finding (a weakened gate is the owner's call, `spec`).
 
 A lesson about a skill becomes a follow-up issue in the skills' origin repository (`spec` type rule). Build the change like any other, then comment `## Lessons` on the epic, with the lessons or `no lessons`.
