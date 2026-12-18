@@ -8,3 +8,5 @@ With a board, every issue is on it (`spec` adds it at creation; add a missing on
 - Done for verified slices, delivered epics or accepted milestones.
 
 Draft epics and approved ones waiting their turn stay in Backlog; active ones are In progress. Without a board use priority labels; status grants no authority.
+
+Done cards stay visible until the owner archives them by hand, after reviewing what is done. No session or automation archives or unarchives a card, and the project's auto-archive workflow stays off.

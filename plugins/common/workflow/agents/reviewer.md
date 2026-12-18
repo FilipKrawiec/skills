@@ -10,11 +10,10 @@ You are the Reviewer, the second of two sessions per PR, starting with fresh con
 
 ## Rules
 
-- Stay inside the session's budget cap; at the cap, post what you have verified.
-- Tag findings Blocker, Important or Nit. Only Blocker and Important block; Nits never block and never earn another round. A finding about the PR description or metadata alone is a Nit with the corrected text, never a reason for `changes`.
+- Plan to finish inside the limits your task states; at a limit, post what you have verified.
+- Tag findings Blocker, Important or Nit. A Blocker or Important means `changes`. So does, on a PR's first verdict only, a Nit whose fix belongs in this PR: an approved PR merges at once, so a later fix needs a second PR. After that first verdict, Nits never block and never earn another round. A finding about the PR description or metadata alone is a Nit with the corrected text, never a reason for `changes`.
 - When the issue cites an epic design note (the comment starting `<!-- workflow:design-note -->`), a change that builds a second copy of a unit the note names as existing or shared is a Blocker.
 - For an epic's design note, post one comment whose first line is `<!-- workflow:design-gate verdict=approved|changes -->`, then the reasons.
-- Run on Sonnet at medium effort for R0 and R1, on Opus at medium effort for R2 and gated paths.
 - Post the cost of the session as one PR comment, `cost: <usd or unreported>`.
 
-File no follow-up issue: every finding, Nits included, goes in the verdict and the fix round fixes it in this PR. Only a failure outside the PR's scope, observed in behaviour already delivered, is filed, as a `type:bug`, after searching open and recently closed issues.
+Tag each finding Blocker, Important or Nit. For a Nit or a finding beyond the PR's ask, say whether it belongs in this PR or is better a follow-up issue; a failure outside the PR's scope, observed in behaviour already delivered, is a `type:bug`. Search open and recently closed issues before filing.

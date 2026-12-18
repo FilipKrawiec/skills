@@ -20,7 +20,7 @@ const out = json => { const jq = flag('--jq'); if (!jq) return console.log(JSON.
 const login = process.env.GH_LOGIN || 'solo';
 const pr = n => s.prs.find(p => p.number === Number(n));
 const [c1, c2] = pos;
-if (c1 === 'repo') out({ nameWithOwner: 'o/r', defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE', projectsV2: { Nodes: s.projects || [] } });
+if (c1 === 'repo') out({ nameWithOwner: 'o/r', owner: { login: 'repo-owner' }, defaultBranchRef: { name: 'main' }, visibility: s.visibility || 'PRIVATE', projectsV2: { Nodes: s.projects || [] } });
 else if (c1 === 'project') { // a board: item-add puts the issue's card on it, item-edit sets its Status by option name
   s.projectCalls = (s.projectCalls || 0) + 1; save();
   const board = (s.projects || []).find(p => p.number === Number(pos[2]) && p.resourcePath.split('/')[2] === flag('--owner')); const url = flag('--url'); const cards = s.cards = s.cards || {};
@@ -49,10 +49,10 @@ else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
 else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { // until call pendingFor a 'build' check that is not required is still running
   s.checkCalls = (s.checkCalls || 0) + 1; save(); const req = a.includes('--required'); const building = !req && s.checkCalls <= (s.pendingFor || 0) ? [{ name: 'build', bucket: 'pending' }] : [];
-  out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else process.exit(s.checksFail ? 1 : 0); }
+  out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else { s.watches = (s.watches || 0) + 1; save(); process.exit(s.checksFail || s.watches <= (s.failWatches || 0) ? 1 : 0); } }
 else if (c1 === 'run' && c2 === 'view' && a.includes('--log-failed')) { const log = (s.runLogs || {})[pos[2]]; if (log === undefined) process.exit(1); process.stdout.write(log); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
-else if (c1 === 'pr' && c2 === 'edit') { pr(pos[2]).labels.push(flag('--add-label')); save(); }
+else if (c1 === 'pr' && c2 === 'edit') { if (flag('--add-label')) pr(pos[2]).labels.push(flag('--add-label')); if (flag('--add-assignee')) pr(pos[2]).assignee = flag('--add-assignee'); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
 else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; (s.events = s.events || []).push('ready ' + pos[2]); save(); }
 else { s.unexpected = (s.unexpected || []).concat([a.join(' ')]); save(); process.exit(1); }
@@ -73,6 +73,7 @@ findings" ;;
     issue=$(echo "$prompt" | sed -n 's/^Issue #\\([0-9]*\\):.*/\\1/p' | head -1)
     printf '%s' "$prompt" > "$AGENT_LOG.implementer-prompt"
     echo "implementer issue=$issue args=$*" >> "$AGENT_LOG"
+    [ -n "$FAKE_LEAK" ] && printf 'simulator SIM-%s\\nemulator emulator-%s\\n' "$issue" "$issue" >> "$FAKE_LEAK"
     [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
     [ -n "$FAKE_ONCE" ] && [ -e "$AGENT_LOG.once" ] && { echo "cost: 0.25"; exit 0; }
     touch "$AGENT_LOG.once"
@@ -116,9 +117,9 @@ function scratch(t, state = {}) {
   const issue = (number, title) => ({ number, title, body: `Do ${title}`, state: 'open' });
   const initial = { issues: { 100: issue(100, 'epic'), 201: issue(201, 'first'), 202: issue(202, 'second') }, subIssues: [201, 202], blockedBy: { 202: [201] }, prs: [], requiredChecks: [], checksFail: false, ...state };
   writeFileSync(file, JSON.stringify(initial));
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none' };
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, GH_STATE: file, AGENT_LOG: join(root, 'agent.log'), AGENT_CMD: 'fake-agent', IMPLEMENTER_ARGS: 'impl-args', REVIEWER_ARGS: 'standard-args', REVIEWER_ARGS_STRONG: 'strong-args', FAKE_VERDICT: 'approved', VERIFY_CMD: 'true', REQUIRED_CHECKS: 'none', RESOURCES_CMD: ':' };
   delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
-  const run = (args = ['100'], extra = {}, opts = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: { ...env, ...extra }, encoding: 'utf8', ...opts });
+  const run = (args = ['100'], extra = {}, opts = {}) => spawnSync('just', ['--justfile', recipe, '--working-directory', work, 'loop', ...args], { env: Object.fromEntries(Object.entries({ ...env, ...extra }).filter(([, v]) => v !== undefined)), encoding: 'utf8', ...opts });
   const gh = () => JSON.parse(readFileSync(file, 'utf8'));
   const prompt = role => readFileSync(`${env.AGENT_LOG}.${role}-prompt`, 'utf8');
   const log = () => (existsSync(env.AGENT_LOG) ? readFileSync(env.AGENT_LOG, 'utf8').trim().split('\n') : []);
@@ -185,7 +186,7 @@ test('a session that prints the agent JSON result is recorded with its cost and 
 
 test('the default role arguments ask for the JSON result', () => {
   const src = readFileSync(recipe, 'utf8');
-  for (const v of ['IMPLEMENTER_ARGS', 'REVIEWER_ARGS_SONNET', 'REVIEWER_ARGS_OPUS']) assert.match(src, new RegExp(`${v} := env\\('${v}', '[^']*--output-format json`));
+  for (const v of ['IMPLEMENTER_ARGS', 'REVIEWER_ARGS', 'REVIEWER_ARGS_STRONG']) assert.match(src, new RegExp(`${v} := env\\('${v}', (env\\('\\w+', )?'[^']*--output-format json`));
 });
 
 test('a session whose usage cannot be read is recorded as unreported, never as zero', t => {
@@ -227,15 +228,57 @@ test('`codex exec` as AGENT_CMD reaches the implementer step', t => {
   assert.match(r.stdout, /the implementer made no commit/);
 });
 
-test('the dry run picks Sonnet by default and Opus for a gated path', t => {
-  const { run, work } = scratch(t, { prs: [
-    { number: 1, labels: [], comments: [], files: ['src/a.mjs'] },
-    { number: 2, labels: [], comments: [], files: ['docs/x.md', 'infra/deploy.yml'] },
-  ] });
+const gatedPrs = { prs: [
+  { number: 1, labels: [], comments: [], files: ['src/a.mjs'] },
+  { number: 2, labels: [], comments: [], files: ['docs/x.md', 'infra/deploy.yml'] },
+] };
+
+test('the dry run picks the standard tier by default and the strong tier for a gated path', t => {
+  const { run, work } = scratch(t, gatedPrs);
   mkdirSync(join(work, '.agents'));
   writeFileSync(join(work, '.agents', 'gated-paths'), '# gated\ninfra/\n');
   const pick = pr => run(['100', String(pr)]).stdout.trim();
+  assert.deepEqual([1, 2].map(pick), ['standard-args', 'strong-args']);
+});
+
+test('the older REVIEWER_ARGS_SONNET and REVIEWER_ARGS_OPUS names still set the tiers', t => {
+  const { run, work } = scratch(t, gatedPrs);
+  mkdirSync(join(work, '.agents'));
+  writeFileSync(join(work, '.agents', 'gated-paths'), 'infra/\n');
+  const old = { REVIEWER_ARGS: undefined, REVIEWER_ARGS_STRONG: undefined, REVIEWER_ARGS_SONNET: 'sonnet-args', REVIEWER_ARGS_OPUS: 'opus-args' };
+  const pick = pr => run(['100', String(pr)], old).stdout.trim();
   assert.deepEqual([1, 2].map(pick), ['sonnet-args', 'opus-args']);
+});
+
+test('each session\'s task states its real limits: start time, time cap and, when its arguments set one, the spend cap', t => {
+  const { run, prompt } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { CAP_SECS: '1200', IMPLEMENTER_ARGS: '--max-budget-usd 5 --x', REVIEWER_ARGS: 'standard-args' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(prompt('implementer'), /Limits: started \d\d:\d\dZ; this session is stopped after 20 minutes or at \$5 spent\./);
+  assert.match(prompt('reviewer'), /Limits: started \d\d:\d\dZ; this session is stopped after 20 minutes\. Use that time/);
+  for (const role of ['implementer', 'reviewer']) {
+    assert.match(prompt(role), /never stop early to save budget, but still stop at an owner gate/);
+    assert.match(prompt(role), /add a line `problem: <what>` to your hand-back/);
+  }
+});
+
+test('a problem a session reports, as text or inside its JSON result, reaches the PR\'s run log once', t => {
+  for (const extra of [{ FAKE_TEXT: 'done\nproblem: the deploy credential is rejected' }, { FAKE_JSON: JSON.stringify({ type: 'result', result: 'done\nproblem: the deploy credential is rejected\nleft: nothing', total_cost_usd: 1 }) }]) {
+    const { run, gh } = scratch(t, { subIssues: [201] });
+    const r = run(['100'], extra);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const log = gh().prs[0].comments.find(c => c.body.startsWith('loop run log')).body;
+    assert.match(log, /implementer reported problem: the deploy credential is rejected$/m, JSON.stringify(extra));
+    assert.equal(log.match(/reported problem/g).length, 2, 'once per session: implementer and reviewer print the same output here');
+  }
+});
+
+test('only a line that starts with problem: is a report: mid-line text and the echoed instruction add none', t => {
+  for (const extra of [{}, { FAKE_TEXT: 'no problem: tests pass\nlint problem: unused x' }, { FAKE_TEXT: 'add a line `problem: <what>` to your hand-back' }, { FAKE_JSON: JSON.stringify({ type: 'result', result: 'done, no problem: all green', total_cost_usd: 1 }) }]) {
+    const { run, gh } = scratch(t, { subIssues: [201] });
+    assert.equal(run(['100'], extra).status, 0);
+    assert.doesNotMatch(gh().prs[0].comments.find(c => c.body.startsWith('loop run log')).body, /reported/, JSON.stringify(extra));
+  }
 });
 
 test('a reviewer that never approves leaves the PR labelled after one fix round, and the loop stops on that slice', t => {
@@ -411,6 +454,42 @@ test('a session that overruns the cap is stopped', t => {
   assert.equal(log().length, 1);
 });
 
+// Fake resources: $FAKE_LEAK lists what runs, one `<kind> <id>` per line; releasing one removes it and logs it.
+const leaky = (t, root = mkdtempSync(join(tmpdir(), 'res-'))) => {
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const list = join(root, 'running'); const released = join(root, 'released');
+  writeFileSync(list, 'simulator USER-OWN\n');
+  return { list, released, env: { FAKE_LEAK: list, RESOURCES_CMD: `cat ${list}`, RELEASE_CMD: `cat >/dev/null; echo "$1 $2" >> ${released}; grep -vxF "$1 $2" ${list} > ${list}.t; mv ${list}.t ${list}` } };
+};
+
+test('every simulator and emulator an implementer leaves running is stopped after its session and logged, even by a RELEASE_CMD that reads stdin; one running before it is left alone', t => {
+  const { run, gh } = scratch(t); const r = leaky(t);
+  assert.equal(run(['100'], r.env).status, 0);
+  assert.deepEqual(readFileSync(r.released, 'utf8').trim().split('\n'), ['emulator emulator-201', 'simulator SIM-201', 'emulator emulator-202', 'simulator SIM-202']);
+  assert.equal(readFileSync(r.list, 'utf8'), 'simulator USER-OWN\n');
+  assert.match(gh().prs[0].comments.map(c => c.body).join('\n'), /implementer left simulator SIM-201 running; the loop stopped it/);
+});
+
+test('a session stopped at its cap still has what it started released', t => {
+  const { run } = scratch(t); const r = leaky(t);
+  const out = run(['100'], { ...r.env, FAKE_SLEEP: '30', CAP_SECS: '1' });
+  assert.notEqual(out.status, 0);
+  assert.equal(readFileSync(r.released, 'utf8').trim(), 'emulator emulator-201\nsimulator SIM-201');
+  assert.match(out.stdout, /implementer left simulator SIM-201 running; the loop stopped it/);
+});
+
+test('a simulator a REVIEW_CMD leaves running is stopped after it too', t => {
+  const { run } = scratch(t, { subIssues: [201] }); const r = leaky(t);
+  const out = run(['100'], { ...r.env, REVIEW_CMD: `echo "simulator REVIEW-SIM" >> ${r.list}; ${reviewCommand(['approved'])}` });
+  assert.match(out.stdout, /REVIEW_CMD left simulator REVIEW-SIM running; the loop stopped it/);
+});
+
+test('a resource the loop cannot stop is reported, not hidden', t => {
+  const { run } = scratch(t); const r = leaky(t);
+  const out = run(['100'], { ...r.env, RELEASE_CMD: 'exit 1' });
+  assert.match(out.stdout, /implementer left simulator SIM-201 running; the loop could not stop it/);
+});
+
 test('one identity runs every session: no token is handed to any role, and the loop names no reviewer account variable', t => {
   const { run, log } = scratch(t);
   assert.equal(run().status, 0);
@@ -554,8 +633,20 @@ test('REVIEW_CMD reviews in place of the reviewer session: run in the project di
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer'], 'no reviewer session starts');
   assert.deepEqual(gh().reviewed, [301, 301]);
   assert.equal(realpathSync(gh().reviewCwd), realpathSync(work));
-  assert.match(prompt('implementer'), /Fix every finding, Nits included:[^]*Finding one/);
+  assert.match(prompt('implementer'), /Fix every Blocker and Important finding;[^]*Finding one/);
   assert.equal(gh().merges.length, 1);
+});
+
+test('a failing check before the first verdict does not use up the review\'s fix round: a first verdict of changes still gets one', t => {
+  const failOnce = { subIssues: [201], requiredChecks: ['verify'], failWatches: 1 };
+  const fixed = scratch(t, failOnce);
+  const r = fixed.run(['100'], { REQUIRED_CHECKS: '', REVIEW_CMD: reviewCommand(['changes', 'approved']) });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fixed.log().length, 3, 'the check fix and the review fix each have a session');
+  assert.deepEqual([fixed.gh().merges.length, fixed.gh().prs[0].labels], [1, []]);
+  const never = scratch(t, failOnce);
+  assert.match(never.run(['100'], { REQUIRED_CHECKS: '', REVIEW_CMD: reviewCommand(['changes', 'changes']) }).stdout, /not approved after one fix round/);
+  assert.equal(never.log().length, 3, 'the review still gets only one fix round');
 });
 
 test('a REVIEW_CMD that posts no verdict on the head stops the slice, whatever it exits with, and starts no fix round', t => {
@@ -704,6 +795,20 @@ test('a failing QUEUE_CMD is logged, not fatal: every slice is still delivered a
   assert.equal(log().filter(l => l.startsWith('implementer')).length, 2);
   assert.deepEqual(gh().prs.map(p => [p.ready, p.labels]), [[false, ['review:queued']], [false, ['review:queued']]]);
   assert.equal(gh().merges, undefined);
+});
+
+test('the loop assigns its PR to ASSIGNEE', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { ASSIGNEE: 'octo' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().prs[0].assignee, 'octo');
+});
+
+test('the loop assigns its PR to the repository owner when ASSIGNEE is unset', t => {
+  const { run, gh } = scratch(t, { subIssues: [201] });
+  const r = run(['100']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().prs[0].assignee, 'repo-owner');
 });
 
 test('QUEUE_CMD defaults to off: the loop marks its PR ready itself and never lists the queue', t => {

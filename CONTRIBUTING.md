@@ -13,7 +13,18 @@ plugins/common/<package>/skills/<skill>/
   assets/           data/templates, not injected instructions
 ```
 
-Descriptions start with “Use when” and stay within 300 characters; skill bodies within 800 words and references within 600. Use numbered phases, checkable exit gates and compact output envelopes. Another skill invokes the procedure owner; it does not link to its private files. Required session instructions travel in the loop's task.
+Descriptions start with “Use when” and stay within 300 characters; skill bodies within 800 words and references within 600. Another skill invokes the procedure owner; it does not link to its private files. Required session instructions travel in the loop's task.
+
+Write for an assumed model, whatever its vendor or size, open models included: one that follows a stated goal, checks its own work and needs no reasoning script. A rule written only for a weaker model is removed, since structure a capable model no longer needs costs tokens and narrows its choices.
+
+- **Goal first.** Open with the goal, why it matters and the completion check. Number steps only where order or completeness matters; elsewhere state the outcome and leave the method to the agent.
+- **Rules carry their reason.** Each kept rule says when it applies and why, so an agent can apply it to a case the text did not foresee.
+- **Once, plainly.** State a rule once, in its procedure owner, without emphasis words (IMPORTANT, MUST, CRITICAL, all caps); repeating or shouting a rule only raises effort unevenly. Set effort and model with the harness's own controls, never in prose.
+- **Tiers, not models.** Name a tier (cheap, standard, strong) and let the project map it to a model; never name a vendor, model or generation.
+- **Real limits.** Show a session its true time and spend limits, and say whether to finish fast or use them; never hide or shrink a limit to steer it.
+- **One final check.** Verify finished work once against the completion check, with bounded retries; add an intermediate review only for a measured failure it prevents (the design gate stops duplicated units).
+- **Optional delegation.** Say when delegating pays, such as independent work in parallel; never require it or assign fixed roles.
+- **Compact output.** End with a compact output envelope.
 
 ## Change and verify
 
@@ -27,7 +38,7 @@ Run `just verify` once on completed changes. It validates the plugin manifests a
 
 Each package's `package-metadata.json` and `.claude-plugin/plugin.json` carry its name, description and version, and `.claude-plugin/marketplace.json` lists the packages. Edit them by hand and keep them equal; the release recipe is the only thing that changes a version.
 
-Deliver through the loop (`just loop <epic>`): an implementer session builds each slice, CI runs, a fresh reviewer session reviews the head, the loop marks the PR ready for the owner and stops. The owner merges, then `ship` finalizes. Review findings are fixed in the PR, never filed as follow-ups; merge approval is not production approval.
+Deliver through the loop (`just loop <epic>`): an implementer session builds each slice, CI runs, a fresh reviewer session reviews the head, and once it approves the loop marks the PR ready with squash auto-merge, so GitHub merges it on a green `verify`; a `lane:owner` slice waits for the owner. Then `ship` finalizes. Review findings are fixed in the PR, never filed as follow-ups; merge approval is not production approval.
 
 ## Releases
 

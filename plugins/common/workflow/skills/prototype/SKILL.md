@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: Use when the owner wants to prototype, spike or try an idea fast: skip tests, review and phases, iterate with Haiku and Sonnet subagents, then hand the result to `spec` and `build` for real delivery.
+description: Use when the owner wants to prototype, spike or try an idea fast: skip tests, review and phases, iterate in fast rounds, then hand the result to `spec` and `build` for real delivery.
 allowed-tools: Skill Agent Read Edit Write Bash
 ---
 
@@ -10,22 +10,22 @@ Speed of feedback beats rigour here. A prototype is evidence for a decision, nev
 
 ## 1. Frame
 
-State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. No issue, PR or board card yet.
+State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. File a short issue for the question first (on the board, per `build`); no PR.
 
 **Exit gate:** the question is written down.
 
 ## 2. Iterate
 
 - Skip `tdd`, `architecture`, the verify gate, review and the loop. Hardcode, fake data and copy freely. Run a test only when it is the fastest way to see the result.
-- Delegate the work to subagents: Haiku for search, scaffolding, mechanical edits and running the app; Sonnet for real code and judgement calls. Run independent tries in parallel. Use another model only when the owner names one. The main session only steers and decides.
+- Do the work yourself by default. Delegate only independent tries that can run in parallel, since a subagent repeats the context and lookups you already have: the cheapest tier for search, scaffolding and mechanical edits, the standard tier for real code. Use a stronger tier only when the owner asks for one.
 - Each round: change, run it, show the result in one or two lines (a screenshot, output or URL), then take the next direction. Attended, the owner picks it; AFK, pick the most promising one yourself.
-- After each round that works, commit and push the branch so a lost session can resume. Never open a PR from it.
+- After each round that works, commit and push the branch so a lost session can resume. Never open a PR from it, draft or not, even when asked for "the PR" at the end: that ask means the hand-off below. Untested prototype code meets the merge gates (tests, coverage, size and quality checks) all at once and stalls there.
 
 **Exit gate:** the question is answered with evidence, the owner says done or drop, or AFK after five rounds.
 
 ## 3. Hand off
 
-- **Drop:** report the finding in one line and delete the branch.
-- **Keep:** invoke `spec` to file the issue, or the epic for a larger outcome: the outcome and criteria the prototype proved, a UI spec from its screens, non-goals for what it faked, and the `proto/<slug>` branch linked as reference only. `build` then delivers it from the default branch, test-first; it reads the prototype and never merges or cherry-picks it. Delete the branch once `ship` closes the issue.
+- **Drop:** report the finding in one line, close the issue as not planned and delete the branch.
+- **Keep:** the prototype starts the whole delivery process with its branch as the reference. Invoke `spec`: a single outcome rewrites the question's issue; more than one outcome, each useful alone (split by `spec`'s rules, never by layer or size), files an epic and closes the question's issue as completed with a link to it. The epic is sliced into stories once it becomes active, like any epic. The issue or each story carries the outcome and criteria the prototype proved, a UI spec from its screens, non-goals for what it faked, and the `proto/<slug>` branch linked as reference only. `build` delivers it from the default branch, test-first; it reads the prototype and never merges or cherry-picks it. The branch stays pushed and unmerged until `ship` closes the issue or epic.
 
 Report a **Summary** (the answer, its evidence and the branch) and a **Decision** (the filed issue, or drop; "Nothing needed." when the owner already chose).

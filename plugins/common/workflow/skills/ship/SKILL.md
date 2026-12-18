@@ -8,7 +8,7 @@ allowed-tools: Read Bash(gh:*,git:*,node:*,just:*)
 
 ## 1. Merged
 
-GitHub's auto-merge, once `verify` passes, or the owner's merge of a `lane:owner` PR is the merge. Never merge a PR yourself, merge with `--admin` or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. Report a red base with its culprit.
+GitHub's auto-merge, once `verify` passes, or the owner's merge of a `lane:owner` PR is the merge. Never merge a PR yourself, merge with `--admin` or bypass protections. Confirm CI on the default branch is green; a skipped check is not a pass. A red default branch or scheduled run is work, not only a report: fix it ahead of other work without being asked, under a bug issue, unless the project's automation or another open PR already has it, and count it resolved only when that run is green again, since an untaken red run hides every later break behind it. Name its culprit.
 
 Where the project names a queue command, run it again after the merge, so any other approved, green PR merges too. A `lane:owner` PR is marked ready but its merge stays the owner's. A head pushed after its approval goes back through Build's verify step.
 
@@ -21,7 +21,9 @@ Use the project's delivery controls; invent no pipeline. Observe the merged arti
 Once the artifact is deployed and accepted:
 
 - Close the issues and the epic when every criterion holds, with the merge commit, run links and deployment as evidence.
+- Before closing a non-epic issue, confirm a merged PR closes it (`gh issue view <N> --json closedByPullRequestsReferences`). If none does, the PR body lacked `Closes #<N>`: report it as a finding and close the issue only once a merged PR is named as its evidence. An epic, or an issue closed as not planned or a duplicate, needs no closing PR.
 - Move each card on the board to its final column.
+- Delete a `proto/<slug>` reference branch once no open issue or epic links it.
 - Comment `## Shipped #N` on each closed issue.
 
 Missing evidence stays pending.
