@@ -19,13 +19,13 @@ State in one line the question it answers (does this interaction feel right, can
 - Skip `tdd`, `architecture`, the verify gate, review and the loop. Hardcode, fake data and copy freely. Run a test only when it is the fastest way to see the result.
 - Do the work yourself by default. Delegate only independent tries that can run in parallel, since a subagent repeats the context and lookups you already have: the cheapest tier for search, scaffolding and mechanical edits, the standard tier for real code. Use a stronger tier only when the owner asks for one.
 - Each round: change, run it, show the result in one or two lines (a screenshot, output or URL), then take the next direction. Attended, the owner picks it; AFK, pick the most promising one yourself.
-- After each round that works, commit and push the branch so a lost session can resume. Never open a PR from it.
+- After each round that works, commit and push the branch so a lost session can resume. Never open a PR from it, draft or not, even when asked for "the PR" at the end: that ask means the hand-off below. Untested prototype code meets the merge gates (tests, coverage, size and quality checks) all at once and stalls there.
 
 **Exit gate:** the question is answered with evidence, the owner says done or drop, or AFK after five rounds.
 
 ## 3. Hand off
 
 - **Drop:** report the finding in one line, close the issue as not planned and delete the branch.
-- **Keep:** invoke `spec` to rewrite the issue, or file the epic for a larger outcome: the outcome and criteria the prototype proved, a UI spec from its screens, non-goals for what it faked, and the `proto/<slug>` branch linked as reference only. `build` then delivers it from the default branch, test-first; it reads the prototype and never merges or cherry-picks it. Delete the branch once `ship` closes the issue.
+- **Keep:** the prototype starts the whole delivery process with its branch as the reference. Invoke `spec`: one outcome rewrites the issue; more than one (several screens, flows or layers) files an epic with its stories, each a slice `build` can deliver alone with its tests. Each carries the outcome and criteria the prototype proved, a UI spec from its screens, non-goals for what it faked, and the `proto/<slug>` branch linked as reference only. The epic is then delivered the standard way: `build` delivers each story from the default branch, test-first; it reads the prototype and never merges or cherry-picks it. The branch stays pushed, unmerged, until `ship` closes the issue or epic; then delete it.
 
 Report a **Summary** (the answer, its evidence and the branch) and a **Decision** (the filed issue, or drop; "Nothing needed." when the owner already chose).
