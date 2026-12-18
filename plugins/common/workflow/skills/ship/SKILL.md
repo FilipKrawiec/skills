@@ -23,7 +23,7 @@ Once the artifact is deployed and accepted:
 - Close the issues and the epic when every criterion holds, with the merge commit, run links and deployment as evidence.
 - Before closing a non-epic issue, confirm a merged PR closes it (`gh issue view <N> --json closedByPullRequestsReferences`). If none does, the PR body lacked `Closes #<N>`: report it as a finding and close the issue only once a merged PR is named as its evidence. An epic, or an issue closed as not planned or a duplicate, needs no closing PR.
 - Move each card on the board to its final column.
-- Delete a `proto/<slug>` reference branch linked from a closed issue or epic.
+- Delete a `proto/<slug>` reference branch once no open issue or epic links it.
 - Comment `## Shipped #N` on each closed issue.
 
 Missing evidence stays pending.
