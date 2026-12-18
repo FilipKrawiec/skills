@@ -25,7 +25,7 @@ Move board cards per [board status](../spec/references/board-status.md).
 Follow `tdd` and `architecture` in order: tests with the code, focused tests, refactor, the fix command (`AGENTS.md`), the check command or focused tests again, commit, and push as below.
 
 - **A turn ends only when done or blocked.** While work the session can do itself remains, it posts progress as a status line mid-turn and keeps working; it ends the turn only when the task is done or blocked on a named person or step (an owner decision, or a running check whose exit wakes it). Otherwise the owner has to prompt a stalled session to go on.
-- **CI is the gate.** Where CI runs the verify command, don't run it locally: it only competes with CI. Without CI, run it once before review.
+- **CI is the gate.** Where CI runs the verify command, don't run it locally: it only competes with CI. Without CI, run it once before review. Before the first push, run once the tests CI will select for the change, so CI is not the compiler.
 - **The fix command owns formatting.** Fix formatting and autofixable lint only by running it; report what it can't resolve, since hand edits drift from it.
 - **One PR per finished outcome.** Each push restarts CI, which every PR waits for. Commit finished pieces locally and push once the outcome is complete and its focused tests pass, so related changes ship in one PR, not a chain of small ones; split only where `spec` says an outcome needs several. Keep the outcome's needs in it and file anything else as a follow-up issue.
 - **A PR under check takes only its fixes.** Once its checks start, push only fixes for its failures, conflicts and review findings, batched into one push; a new ask goes to a new PR from the default branch.

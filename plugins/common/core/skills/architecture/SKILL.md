@@ -24,6 +24,7 @@ Read `references/languages/<language>.md` for the language you write. Follow the
 - The layer that owns the policy declares each port; infrastructure implements it and wires at the composition root.
 - Every inbound adapter calls a use case, reads included. A use case coordinates transactions, authorization and domain calls, holds no business rule and imports no adapter. Queries return application-owned read models, never aggregates.
 - The API layer owns transport only: routing, status codes, serialization, DTOs. Infrastructure keeps persistence models and maps them inside the adapter.
+- Features form a DAG: they have a declared order, a feature never imports a higher one, and one feature's wiring never imports another's. Only the composition root sees every feature. An import cycle across features makes every test depend on the whole app; the boundary check refuses one.
 - UI composes the project's component library; a missing primitive is added there first, never inline in a feature.
 
 ## Module map
