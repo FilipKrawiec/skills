@@ -45,7 +45,7 @@ A merged or closed slice needs no edit.
 
 ## Close
 
-`ship` closes an epic once every sub-issue is closed; verify delivery first. The epic is delivered once every epic criterion is covered by a closed slice whose closing merge is in a candidate the test environment successfully deployed. Without a configured test delivery, a closing merge on a base with green required checks counts.
+`ship` closes an epic once every sub-issue is closed; verify delivery first. Nobody is in a session when a queue or auto-merge lands the last slice, so closing is not left to chance: whichever actor next sees an open epic whose sub-issues are all closed (the sweep, the loop, a coordinator, any session that merges or audits) runs this Close at once. An epic left open with every slice closed is a defect to fix, not a wait; it stays open only for a named reason (an uncovered criterion, a slice still to be cut, an owner step), recorded in a comment on the epic. The epic is delivered once every epic criterion is covered by a closed slice whose closing merge is in a candidate the test environment successfully deployed. Without a configured test delivery, a closing merge on a base with green required checks counts.
 
 1. Delivered: tick each criterion and link its slice, the candidate and the deployment run. Comment `## Delivered` with that list, close it with `gh issue close`, and confirm the card is in Done.
 2. No slice covers a criterion, or the base, beside its binding design, lacks it: create the missing slice, for that criterion only.

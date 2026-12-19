@@ -20,6 +20,7 @@ Use the project's delivery controls; invent no pipeline. Observe the merged arti
 
 Once the artifact is deployed and accepted:
 
+- Check each epic of the closed issues: when this merge closed its last open sub-issue, close it by `spec`'s epic Close in this step, not later. A sweep that merges for a session runs this too.
 - Close the issues and the epic when every criterion holds, with the merge commit, run links and deployment as evidence.
 - Before closing a non-epic issue, confirm a merged PR closes it (`gh issue view <N> --json closedByPullRequestsReferences`). If none does, the PR body lacked `Closes #<N>`: report it as a finding and close the issue only once a merged PR is named as its evidence. An epic, or an issue closed as not planned or a duplicate, needs no closing PR.
 - Move each card on the board to its final column.
