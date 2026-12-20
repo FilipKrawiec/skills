@@ -14,7 +14,7 @@ Goal: each issue lands as one right-sized PR, every criterion running in product
 
 Finish the open PR nearest to merging first, within any `AGENTS.md` open-PR limit; leave another session's PR to it, but review a head with no verdict. [Priority](../spec/references/epics.md#priority) orders the rest.
 
-Reuse each unit a criterion needs, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths, tests.
+Read the issue and its code. Reuse each unit a criterion needs, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths, tests.
 
 Before slicing an epic, comment `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, and what is lifted first. Slice only after the Reviewer answers `<!-- workflow:design-gate verdict=approved -->` (else `verdict=changes`). Copying a named unit is a Blocker.
 
