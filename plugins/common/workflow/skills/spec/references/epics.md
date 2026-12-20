@@ -25,13 +25,24 @@ Waiting: #14 on the payment sandbox; next: #15.
 - With the owner: draft the body first. Then settle each open question one at a time, giving two to four options and a recommendation, and record each answer under Decisions while the next question waits. When no question is left, the owner's last answer approves the epic: remove `lane:owner` and leave it in Backlog until its turn (Slice).
 - Without the owner: an epic is for several outcomes toward one owner goal, never for one outcome that needs several PRs (that stays one issue) or for a standalone story. When work needs a new owner goal and no open epic authorizes it, create the epic with `lane:owner`, at least one open question and the recommendation, in Backlog; it waits for the owner. Never slice a draft. Work that an active epic's criteria need becomes a slice under that epic instead; work that only resembles it waits (Finish).
 
+## Priority
+
+No number caps the active epics; priority says what gets free capacity, and started work is finished before new work starts. Take the first of these that has work an agent can do now:
+
+1. A broken default branch or an urgent bug.
+2. An open PR that needs work: a failed check, a conflict or blocking findings.
+3. The next unblocked slice of an active epic, or other started work.
+4. New work: the next standalone story or bug, or the next approved epic in Backlog, which then becomes active.
+
+Within a step, the board's priority field (without a board, the priority label) goes first, highest before lowest and unset last; board order settles the rest. The project's `AGENTS.md` may replace this order, and its limit on open PRs still holds.
+
 ## Slice
 
-An approved epic waits in Backlog with no sub-issues until it becomes active. The project's `AGENTS.md` names how many may be active at once (one where it names none); board order, or else the priority label, says which is next. Then set it to In progress and slice it yourself; no slice needs the owner's agreement. Create only the slices that can start now or wait on one of those, and the rest as those land. Bugs need no active epic. Create one sub-issue per logical change, never per layer, linked to the epic as a native sub-issue and to its blockers as native dependencies, each with a type, its milestone, criteria, a scope packet and `lane:owner` only where the owner takes part. Each slice's criteria carry the epic's and linked issues' owner decisions and decision records bearing on its scope paths, or name the slice delivering them; by the last one they cover every epic criterion. When the body leaves a reserved question open, put `lane:owner` back on the epic and comment it.
+An approved epic waits in Backlog with no sub-issues until it becomes active: when Priority reaches it, set it to In progress and slice it yourself; no slice needs the owner's agreement. Create only the slices that can start now or wait on one of those, and the rest as those land. Bugs need no active epic. Create one sub-issue per logical change, never per layer, linked to the epic as a native sub-issue and to its blockers as native dependencies, each with a type, its milestone, criteria, a scope packet and `lane:owner` only where the owner takes part. Each slice's criteria carry the epic's and linked issues' owner decisions and decision records bearing on its scope paths, or name the slice delivering them; by the last one they cover every epic criterion. When the body leaves a reserved question open, put `lane:owner` back on the epic and comment it.
 
 ## Finish
 
-An active epic's scope is fixed: a short list of outcomes, its criteria, that only the owner changes. New ideas and leftover polish go to a later epic; a failure in delivered behaviour is a bug. Prefer the slice that closes a criterion, and finish an active epic before another takes its place.
+An active epic's scope is fixed: a short list of outcomes, its criteria, that only the owner changes. New ideas and leftover polish go to a later epic; a failure in delivered behaviour is a bug. Prefer the slice that closes a criterion.
 
 ## Update
 
