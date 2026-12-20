@@ -30,7 +30,7 @@ Waiting: #14 on the payment sandbox; next: #15.
 No number caps the active epics; priority says what gets free capacity, and started work is finished before new work starts. Take the first of these that has work an agent can do now:
 
 1. A broken default branch or an urgent bug.
-2. An open PR that needs work: a failed check, a conflict or blocking findings.
+2. An open PR no other session is working on that needs work: a failed check, a conflict, blocking findings or a head with no verdict, the one nearest to merging first.
 3. The next unblocked slice of an active epic, or other started work.
 4. New work: the next standalone story or bug, or the next approved epic in Backlog, which then becomes active.
 
