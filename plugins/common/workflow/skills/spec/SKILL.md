@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Use when defining GitHub issues, acceptance criteria, the `lane:owner` label or other label transitions, deciding a product question, reviewing a design, or triaging issues into the standard form.
+description: Use when defining GitHub issues, acceptance criteria, the `lane:owner` label or other label transitions, deciding a product question, reviewing an existing UI or flow design, or triaging issues into the standard form.
 allowed-tools: Read Bash(gh:*,git:*)
 ---
 
@@ -12,7 +12,7 @@ The `lane:owner` label (the lane label) marks an issue the owner must take part 
 
 ## Product judgment
 
-A product question you decide yourself is judged from the moment of real use, because a choice that reads well in an issue can fail a hurried or interrupted user. Name that moment and what must not fail in it, then take the option with the least to learn and operate that still holds. Where two options work, pick one rather than adding a setting. To critique an existing design, read [design-review.md](references/design-review.md).
+A product question you decide yourself is judged from the moment of real use, because a choice that reads well in an issue can fail a hurried or interrupted user. Name that moment and what must not fail in it, then take the option with the least to learn and operate that still holds. Where two options work, pick one rather than adding a setting. To critique an existing UI or flow design, read [design-review.md](references/design-review.md).
 
 ## Issue template
 
