@@ -30,6 +30,7 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 - **One PR per finished outcome.** Each push restarts CI, so push once the outcome is complete and its focused tests pass; split only where `spec` says. File anything beyond it as a follow-up issue.
 - **A PR under check takes only its fixes,** in one push; a new ask gets a new PR.
 - **Every PR closes its own issue** with `Closes #<N>` first in the body; a PR delivering one part closes a sub-issue. Exceptions: an epic, an issue closed as not planned or a duplicate, a prototype branch (`prototype`).
+- **Use only the issue's named device.** Run, install or test on the hardware or simulator its Device field names, never another, and never replace a build the owner is using on hardware; if hardware is named and held by the owner, stop and report instead of using it.
 - **Fix a flaky test now** in its own PR; a rerun is never the fix.
 
 ## 3. Verify
