@@ -12,7 +12,7 @@ Goal: each issue lands as one PR sized to what the change needs, every criterion
 
 **No work starts without an issue on the board.** Any change, whether asked in chat, handed to another session or noticed on the way, first gets its issue (`spec` form, under its epic or parent story): find it or file it before the first edit. Where the repository commits `.agents/issue-gate`, record it for the branch with the command the gate prints; it refuses edits until then, and a PR that closes no issue.
 
-Prefer finishing the open PR nearest to merging over starting new work, and respect any open-PR limit in `AGENTS.md`. Leave another session's PR to it, but review a head with no verdict.
+Prefer finishing the open PR nearest to merging over starting new work, and respect any open-PR limit in `AGENTS.md`. Leave another session's PR to it, but review a head with no verdict. [Priority](../spec/references/epics.md#priority) orders the rest.
 
 Read the issue (`spec` form) and its code. Search the whole repository for each unit a criterion needs and reuse it, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths and tests.
 
