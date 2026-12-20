@@ -1,6 +1,6 @@
 # Delivering from a reference
 
-For work that delivers something the owner approved by looking at it: a prototype branch, a mock or a design. The reference is the requirement. Notes, chat and memory of it only check that nothing was missed, and a comparison with the old product says nothing about what the reference added.
+For work that delivers something the owner approved by looking at it: a prototype branch, a mock, a design, or a picture shown in chat or in a review that the owner agreed to. Attach that picture to the issue the moment it is agreed, before writing any criterion. The reference is the requirement: where a written criterion and the reference disagree, the reference wins unless the owner said otherwise. Notes, chat and memory of it only check that nothing was missed, and a comparison with the old product says nothing about what the reference added.
 
 ## Inventory, before slicing
 
@@ -28,6 +28,7 @@ The bar is pixel parity. Each row needs three images: the reference, the deliver
 - Identical data: the same records, names and counts, and the same live values, such as a progress bar at the same point. Seed both from one throwaway fixture that never merges, and hold moving values and animations still so two captures of one build do not differ.
 - Make the diff with an image comparison tool that counts differing pixels, never by eye. A row passes at zero.
 - Mask only what neither build controls, such as the system clock, and name each mask.
+- A reference drawn outside the product cannot reach zero. Show the build beside it with the same content (the same items, names, values and states, the lit and active ones included), and list every difference that remains, with its reason, for the owner to accept. Compare with the reference, never with the product as it was, and never with a screen whose content hides part of it.
 - Any other differing region is fixed, or accepted by the owner and recorded in the row.
 - A behaviour a still cannot show takes the same steps in both, captured and diffed at each step.
 

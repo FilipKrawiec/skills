@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Use when defining GitHub issues, acceptance criteria, the `lane:owner` label or other label transitions, or triaging issues into the standard form.
+description: Use when defining GitHub issues, acceptance criteria, the `lane:owner` label or other label transitions, deciding a product question, reviewing an existing UI or flow design, or triaging issues into the standard form.
 allowed-tools: Read Bash(gh:*,git:*)
 ---
 
@@ -10,11 +10,15 @@ Search open and recently closed issues before creating one; comment on a match i
 
 The `lane:owner` label (the lane label) marks an issue the owner must take part in, for a reserved decision, a credential or a device; the loop skips it and takes every other issue.
 
+## Product judgment
+
+A product question you decide yourself is judged from the moment of real use, because a choice that reads well in an issue can fail a hurried or interrupted user. Name that moment and what must not fail in it, then take the option with the least to learn and operate that still holds. Where two options work, pick one rather than adding a setting. To critique an existing UI or flow design, read [design-review.md](references/design-review.md).
+
 ## Issue template
 
-- **Outcome:** one sentence naming who gets what, and `Part of epic #N` for an epic's slice.
+- **Outcome:** one sentence naming who gets what, written from what the user experiences before how it is built, and `Part of epic #N` for an epic's slice. One owner decides each issue; a decision without one is open.
 - **Acceptance criteria:** observable, each ending with the check that proves it (a test, command or capture). Never write a conditional criterion; test-only work needs behavior criteria.
-- **Non-goals:** what the issue leaves out.
+- **Non-goals:** what the issue deliberately leaves out. Saying no is the main job: cut every criterion, slice or option that does not earn its place, so the few things left can be made great; good ideas wait. Specify the whole experience as one thing, internals included, and set the bar past what seems reasonable.
 - **UI spec**, for an issue that adds or reshapes a UI surface, stated with its mock before code: the interaction states (for example closed, half and full) and what moves between them; the material (surface, depth, translucency); what persists across screens and personas; and the frame budget it holds on the target device (for example 120 Hz, no frame over 8 ms in a profile build).
 - Optional fenced `scope` JSON of the paths it changes and its `dependencies`, as in [issue-example.md](references/issue-example.md).
 
