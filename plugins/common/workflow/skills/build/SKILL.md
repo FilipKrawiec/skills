@@ -16,7 +16,7 @@ Prefer finishing the open PR nearest to merging over starting new work, and resp
 
 Read the issue (`spec` form) and its code. Search the whole repository for each unit a criterion needs and reuse it, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths and tests.
 
-Before slicing an epic, post a design note: a comment starting `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, and what is lifted first. The Reviewer answers `<!-- workflow:design-gate verdict=approved -->` or `verdict=changes`; slice only on approved. Copying a named unit is a Blocker.
+Before slicing an epic, post a design note: a comment starting `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, what is lifted first, and for a prototype or mock its [inventory](../spec/references/inventory.md). The Reviewer answers `<!-- workflow:design-gate verdict=approved -->` or `verdict=changes`; slice only on approved. Copying a named unit is a Blocker.
 
 Move board cards per [board status](../spec/references/board-status.md).
 
@@ -36,7 +36,7 @@ Follow `tdd` and `architecture` in order: tests with the code, focused tests, re
 
 Where `AGENTS.md` names a review command, run it once checks pass; it picks the reviewer and posts the verdict, so start none; its reviewer never runs it again. Check each finding against the code; answer wrong ones in a comment. Elsewhere a fresh session, never the committer, reviews the head. Either way, in one pass:
 
-1. Trace each criterion to code that runs in production and to a test, read against it, that fails without it; when in doubt, remove the code and run that test. New behaviour with a missing or vacuous test is a Blocker.
+1. Trace each criterion to code that runs in production and to a test, read against it, that fails without it; when in doubt, remove the code and run that test. A slice with [inventory](../spec/references/inventory.md) rows shows their reference, build and pixel diff images; a row not at zero and not accepted by the owner is a Blocker. New behaviour with a missing or vacuous test is a Blocker.
 2. Check correctness: edge cases, failure paths, security, data loss, outside callers, slow patterns (per-item work, queries in loops, unbounded lists).
 3. Check fit with the repository's rules, citing `file:line`.
 4. Report verified defects only, tagged Blocker, Important or Nit. A Blocker or Important means `changes`; so does, on the PR's first verdict only, a Nit whose fix belongs in this PR, so it lands before the PR can merge. A metadata-only finding (body, title, labels, links) is a Nit with the corrected text, applied by the PR's owner before marking it ready and never a reason for `changes`; a body closing no issue gets one naming the issue.
