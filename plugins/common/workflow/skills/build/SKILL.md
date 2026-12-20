@@ -16,7 +16,7 @@ Finish the open PR nearest to merging first, within any `AGENTS.md` open-PR limi
 
 Read the issue and its code. Reuse each unit a criterion needs, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths, tests.
 
-Before slicing an epic, comment `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, and what is lifted first. Slice only after the Reviewer answers `<!-- workflow:design-gate verdict=approved -->` (else `verdict=changes`). Copying a named unit is a Blocker.
+Before slicing an epic, comment `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, what is lifted first, and a link to the epic's [inventory](../spec/references/inventory.md) where it delivers a reference. Slice only after the Reviewer answers `<!-- workflow:design-gate verdict=approved -->` (else `verdict=changes`). Copying a named unit is a Blocker.
 
 Move cards per [board status](../spec/references/board-status.md).
 
@@ -36,7 +36,7 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 
 Where `AGENTS.md` names a review command, run it once checks pass; it picks the reviewer and posts the verdict, so start none. Elsewhere a fresh session, never the committer, reviews the head, in one pass:
 
-1. Run the result and judge it against the outcome as the user experiences it, plainly and specifically, with the internals held to the standard of the surface; then trace each criterion to production code and to a test that fails without it (when in doubt, remove the code and run that test). New behaviour without a real test is a Blocker.
+1. Run the result and judge it against the outcome as the user experiences it, plainly and specifically, with the internals held to the standard of the surface; then trace each criterion to production code and to a test that fails without it (when in doubt, remove the code and run that test). New behaviour without a real test is a Blocker; so is an [inventory](../spec/references/inventory.md) row this PR delivers without passing evidence, or a settled row's test expectation changed without the owner's quoted word.
 2. Check correctness: edge cases, failure paths, security, data loss, outside callers, slow patterns.
 3. Check fit with the repository's rules, citing `file:line`.
 4. Report verified defects only, each tagged Blocker, Important or Nit with one concrete reason. Blocker or Important means `changes`; so does, on the first verdict only, a Nit whose fix belongs in this PR. A metadata-only finding (body, title, labels) is a Nit with the corrected text, never a reason for `changes`.
