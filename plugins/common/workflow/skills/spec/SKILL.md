@@ -14,7 +14,7 @@ The `lane:owner` label (the lane label) marks an issue the owner must take part 
 
 - **Outcome:** one sentence naming who gets what, written from what the user experiences before how it is built, and `Part of epic #N` for an epic's slice. One owner decides each issue; a decision without one is open.
 - **Acceptance criteria:** observable, each ending with the check that proves it (a test, command or capture). Never write a conditional criterion; test-only work needs behavior criteria.
-- **Non-goals:** what the issue deliberately leaves out. Cut every criterion, slice or option that does not earn its place in the outcome; good ideas wait for a later issue.
+- **Non-goals:** what the issue deliberately leaves out. Saying no is the main job: cut every criterion, slice or option that does not earn its place, so the few things left can be made great; good ideas wait. Specify the whole experience as one thing, internals included, and set the bar past what seems reasonable.
 - **UI spec**, for an issue that adds or reshapes a UI surface, stated with its mock before code: the interaction states (for example closed, half and full) and what moves between them; the material (surface, depth, translucency); what persists across screens and personas; and the frame budget it holds on the target device (for example 120 Hz, no frame over 8 ms in a profile build).
 - Optional fenced `scope` JSON of the paths it changes and its `dependencies`, as in [issue-example.md](references/issue-example.md).
 
