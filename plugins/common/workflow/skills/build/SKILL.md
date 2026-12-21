@@ -46,6 +46,8 @@ Risk: R0 reverts trivially, R1 by revert, R2 loses data, money or access, or can
 
 Size the fix to the gap: patch small gaps in the PR, running only the tests each fix touches; redo only a wrong approach, and only when that costs less than patching. Fix each Nit the review puts here. Fix any other finding when cheap and in scope; else file a follow-up and say so in the PR. If a second round still leaves a Blocker or Important, stop redoing: narrow the issue to the passing criteria and return the rest to `spec`.
 
+Open every PR ready for review, never as a draft, and enable auto-merge in the same step: `gh pr merge <pr> --auto --squash`. GitHub then merges the moment the required checks pass, so nobody has to remember. Only a `lane:owner` PR, one labelled `review:hold`, and a prototype reference branch stay without auto-merge (a prototype branch also stays a draft). A Blocker or Important finding turns auto-merge off (`gh pr merge <pr> --disable-auto`) until the fix is pushed, then on again.
+
 Once approved: with a queue command, label `review:queued` (plus `lane:owner` for an owner slice), comment `Approved head: <sha>` and run it. Otherwise mark the PR ready with `gh pr merge <pr> --auto --squash --match-head-commit <sha>`. A `lane:owner` slice waits for the owner's merge. Never bypass protections.
 
 A PR waits for the owner only for an owner gate (`lane:owner`, a reserved gated path) or a Blocker or Important finding still open after the loop's one review fix round. When a session, not the loop, owns the PR, read [pr-follow-up.md](references/pr-follow-up.md).
