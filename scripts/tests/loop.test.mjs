@@ -804,11 +804,11 @@ test('the loop assigns its PR to ASSIGNEE', t => {
   assert.equal(gh().prs[0].assignee, 'octo');
 });
 
-test('the loop assigns its PR to the repository owner when ASSIGNEE is unset', t => {
+test('the loop assigns its PR to nobody when ASSIGNEE is unset', t => {
   const { run, gh } = scratch(t, { subIssues: [201] });
   const r = run(['100']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(gh().prs[0].assignee, 'repo-owner');
+  assert.equal(gh().prs[0].assignee, undefined);
 });
 
 test('QUEUE_CMD defaults to off: the loop marks its PR ready itself and never lists the queue', t => {
