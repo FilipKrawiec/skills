@@ -52,7 +52,7 @@ else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { // until 
   out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else { s.watches = (s.watches || 0) + 1; save(); process.exit(s.checksFail || s.watches <= (s.failWatches || 0) ? 1 : 0); } }
 else if (c1 === 'run' && c2 === 'view' && a.includes('--log-failed')) { const log = (s.runLogs || {})[pos[2]]; if (log === undefined) process.exit(1); process.stdout.write(log); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
-else if (c1 === 'pr' && c2 === 'edit') { if (flag('--add-label')) pr(pos[2]).labels.push(flag('--add-label')); if (flag('--add-assignee')) pr(pos[2]).assignee = flag('--add-assignee'); save(); }
+else if (c1 === 'pr' && c2 === 'edit') { if (s.labelFails && flag('--add-label')) process.exit(1); if (flag('--add-label')) pr(pos[2]).labels.push(flag('--add-label')); if (flag('--add-assignee')) pr(pos[2]).assignee = flag('--add-assignee'); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
 else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; (s.events = s.events || []).push('ready ' + pos[2]); save(); }
 else { s.unexpected = (s.unexpected || []).concat([a.join(' ')]); save(); process.exit(1); }
@@ -626,6 +626,27 @@ test('QUEUE_OWNS_REVIEW: a pushed slice is marked ready for the queue, with no r
   assert.equal(p.ready, true);
   assert.equal((p.labels || []).includes('review:queued'), false);
   assert.equal(gh().merges, undefined);
+});
+
+test('QUEUE_OWNS_REVIEW: an owner slice is ready only with its owner label, and stays a draft when the label fails', t => {
+  const lane = { subIssues: [201], issues: { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'lane:owner' }] } } };
+  const labelled = scratch(t, lane);
+  assert.equal(labelled.run(['100'], { QUEUE_OWNS_REVIEW: '1' }).status, 0);
+  assert.deepEqual([labelled.gh().prs[0].ready, labelled.gh().prs[0].labels], [true, ['lane:owner']]);
+  const failing = scratch(t, { ...lane, labelFails: true });
+  const r = failing.run(['100'], { QUEUE_OWNS_REVIEW: '1' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /stays a draft: it could not be labelled lane:owner/);
+  assert.equal(failing.gh().prs[0].ready, false);
+});
+
+test('QUEUE_OWNS_REVIEW: a slice whose blocker has not merged is not started, and the run says so', t => {
+  const { run, gh, log } = scratch(t);
+  const r = run(['100'], { QUEUE_OWNS_REVIEW: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer']);
+  assert.deepEqual(gh().prs.map(p => p.head), ['loop/201']);
+  assert.match(r.stdout, /not delivered: #202/);
 });
 
 // A project review command: it posts the loop's verdict comment on the PR's head, as FAKE_AGENT's reviewer does.

@@ -7,11 +7,11 @@ Read this when building or changing the queue that takes a project's PRs from re
 - **One queue, one order.** A PR joins when it leaves draft, and that moment is its place: first in, first out. A push or a rejected review costs a new check, never the place.
 - **Spend only on what is next.** A draft gets the cheap checks. Only the PRs holding a slot, as many as there are runners, get the review and the full verify, both started together.
 - **One gate.** Every PR meets the same gate, on its own change. What only a whole-repository run can judge belongs to the scheduled run; judged on a PR, it fails the PR for someone else's gap.
-- **The host merges.** The queue turns auto-merge on, pinned to the approved head, and off any head without an approval. The queue hands out turns; it is not a second merge path.
+- **The host merges.** The queue turns auto-merge on, pinned to the approved head, and off any head without an approval. The queue hands out turns; it is not a second merge path. A PR labelled `lane:owner` gets its turn, review and verify like any other, but never auto-merge: it waits for the owner.
 - **Events, not a timer.** A finished check, a finished review and a PR leaving draft each start the next pass. A timer is only the backup.
 - **A stopped PR frees its slot at once** and says why, once per head: a failed check with its run, a conflict, changes asked for.
 - **An approval survives a clean merge of the default branch.** Compare the PR's own diff before and after, binary content included, not the commit.
-- **State is read from the host** on every pass, per head. A label may start a run; it is never the record of what passed.
+- **State is read from the host** on every pass, per head. A label may start a run; it is never the record of what passed. In a public repository only a trusted account's verdict counts, since anyone can comment.
 
 ## What a host does that a plan gets wrong
 
