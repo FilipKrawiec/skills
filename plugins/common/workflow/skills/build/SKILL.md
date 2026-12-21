@@ -14,7 +14,7 @@ Goal: each issue lands as one right-sized PR, every criterion running in product
 
 Finish the open PR nearest to merging first, within any `AGENTS.md` open-PR limit; leave another session's PR to it, but review a head with no verdict. [Priority](../spec/references/epics.md#priority) orders the rest.
 
-Read the issue and its code. Reuse each unit a criterion needs, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths, tests.
+Read the issue and its code. Reuse each unit a criterion needs, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths, tests. **Prove each platform assumption first:** what the plan expects of a host, CI service or API (an event, a permission, a name, which run counts) gets the smallest real run that could show it false, before anything is built on it; documentation and memory are not proof.
 
 Before slicing an epic, comment `<!-- workflow:design-note -->` with the module map (`architecture`), the units each criterion reuses by path, what is lifted first, and a link to the epic's [inventory](../spec/references/inventory.md) where it delivers a reference. Slice only after the Reviewer answers `<!-- workflow:design-gate verdict=approved -->` (else `verdict=changes`). Copying a named unit is a Blocker.
 
@@ -35,7 +35,7 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 
 ## 3. Verify
 
-Where `AGENTS.md` names a review command, run it once checks pass; it picks the reviewer and posts the verdict, so start none. Elsewhere a fresh session, never the committer, reviews the head, in one pass:
+Where `AGENTS.md` says the project's queue reviews and merges, label an owner slice's PR `lane:owner`, then mark the finished PR ready and stop there: leaving draft is what queues it, so start no review or auto-merge and set no queue label yourself, and act on what the queue reports ([merge-queue.md](references/merge-queue.md) for building or changing such a queue). Where it names only a review command, run it once checks pass; it picks the reviewer and posts the verdict, so start none. Elsewhere a fresh session, never the committer, reviews the head, in one pass:
 
 1. Run the result and judge it against the outcome as the user experiences it, plainly and specifically, with the internals held to the standard of the surface; then trace each criterion to production code and to a test that fails without it (when in doubt, remove the code and run that test). New behaviour without a real test is a Blocker; so is an [inventory](../spec/references/inventory.md) row this PR delivers without passing evidence, or a settled row's test expectation changed without the owner's quoted word.
 2. Check correctness: edge cases, failure paths, security, data loss, outside callers, slow patterns.
