@@ -617,6 +617,17 @@ test('QUEUE_CMD: an approved PR stays a draft labelled review:queued with its ap
   assert.equal(realpathSync(s.queueCwd), realpathSync(work));
 });
 
+test('QUEUE_OWNS_REVIEW: a pushed slice is marked ready for the queue, with no reviewer, label or auto-merge of the loop\'s own', t => {
+  const { run, gh, log } = scratch(t, { subIssues: [201] });
+  const r = run(['100'], { QUEUE_OWNS_REVIEW: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer']);
+  const p = gh().prs.find(x => x.head === 'loop/201');
+  assert.equal(p.ready, true);
+  assert.equal((p.labels || []).includes('review:queued'), false);
+  assert.equal(gh().merges, undefined);
+});
+
 // A project review command: it posts the loop's verdict comment on the PR's head, as FAKE_AGENT's reviewer does.
 const reviewCommand = verdicts => `node -e '
 const fs = require("fs"); const file = process.env.GH_STATE; const s = JSON.parse(fs.readFileSync(file, "utf8"));

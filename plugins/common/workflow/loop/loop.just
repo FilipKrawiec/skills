@@ -10,6 +10,8 @@
 # slice, goes first, and with neither it runs QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. PRs under OWNER_LABEL don't count.
 # QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR as a draft under QUEUE_LABEL, its approved head in a comment, and
 # merges it: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass.
+# QUEUE_OWNS_REVIEW=1 (off by default) is for a project whose merge queue reviews and verifies a PR itself, in its turn: the loop marks each slice's PR ready once it is pushed and goes on, with no
+# check wait, reviewer or fix round of its own.
 # REVIEW_CMD (the review command in the project's AGENTS.md; off when empty) replaces the reviewer session: run with the PR number, under its own time limit, it posts the same verdict comment; only with exit 0 does an approval count. Each session releases what it started: before and after each session, even one that failed or hit its cap, the loop lists running resources (RESOURCES_CMD, one `<kind> <id>` per line; by default booted or booting iOS simulators and Android emulators, from xcrun and a running adb server) and stops each new one with RELEASE_CMD (run with kind and id as $1 and $2; by default simctl shutdown, adb emu kill), logging it. The diff is machine-wide: one started meanwhile by anyone is stopped too, so containers, often the owner's own, are left to a project's RESOURCES_CMD. REVIEW_CMD runs are covered too. RESOURCES_CMD=: turns this off.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
 export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
@@ -28,6 +30,7 @@ export MAX_IN_CI := env('MAX_IN_CI', '0')
 export MAX_OPEN_PRS := env('MAX_OPEN_PRS', '0')
 export QUEUE_LABEL := env('QUEUE_LABEL', 'review:queued')
 export QUEUE_CMD := env('QUEUE_CMD', '')
+export QUEUE_OWNS_REVIEW := env('QUEUE_OWNS_REVIEW', '')
 export REVIEW_CMD := env('REVIEW_CMD', '')
 export DRAIN_SECS := env('DRAIN_SECS', '3600')
 
@@ -123,7 +126,8 @@ loop epic dry='':
         ci_slot; git -C "$WT" push -q -u origin "HEAD:refs/heads/$BR" || stop "push refused" # explicit refspec: push.default=upstream would send a branch cut from main to main
         [ -n "$PR" ] || PR=$(gh pr list --head "$BR" --json number --jq '.[0].number // empty')
         [ -n "$PR" ] || PR=$(gh pr create --draft --head "$BR" --base "$DEF" --title "$(gh issue view "$n" --json title --jq .title)" --body "Closes #$n" | grep -oE '[0-9]+$'); gh pr edit "$PR" --add-assignee "${ASSIGNEE:-$(gh repo view --json owner --jq .owner.login)}" >/dev/null 2>&1 || true
-        post; checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it.$(faillog)"; bad=1;; esac
+        post; [ "$QUEUE_OWNS_REVIEW" != 1 ] || { ! owner_lane || own; gh pr ready "$PR" >/dev/null || stop "PR #$PR could not be marked ready"; say "PR #$PR is ready: the queue reviews, verifies and merges it"; card Review; DONE[$n]=1; break; }
+        checks; case $? in 0) say "round $round: required check passed on ${head:0:8}";; 2) stop "no required check reported on ${head:0:8}; rerun once CI reports it" unlabelled;; *) say "round $round: required check failed on ${head:0:8}"; fb="$iss"$'\n\n'"The required check failed on this head; fix it.$(faillog)"; bad=1;; esac
         rc=0; if [ -z "$bad" ] && [ -n "$REVIEW_CMD" ]; then say "reviewer: $REVIEW_CMD $PR"; snap=$(resources); bash -c "$REVIEW_CMD $PR" || { rc=$?; say "REVIEW_CMD approved nothing (exit $rc)"; }; reap REVIEW_CMD "$snap"; [ -n "$(verdict "$head" .body)" ] || stop "REVIEW_CMD posted no verdict on ${head:0:8}; rerun to review it again" unlabelled
         elif [ -z "$bad" ]; then args=$(reviewer_args "$PR"); task reviewer "Review PR #$PR at head $head (this checkout). Post exactly one PR comment whose first line is <!-- loop:verdict head=$head approved|changes --> then your findings." "$args"; say "reviewer: $args"; run reviewer "$args" || say "reviewer failed or hit its cap (exit $?)"; post; fi; if [ -z "$bad" ]; then
           [ $rc = 0 ] && approved "$head" && checks && { queued "$head" || { gh pr ready "$PR" && say "reviewer approved ${head:0:8}; PR #$PR is ready"; card Review; merge_pr "$head"; }; DONE[$n]=1; break; }
