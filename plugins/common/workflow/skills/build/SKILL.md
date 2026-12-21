@@ -31,6 +31,7 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 - **A PR under check takes only its fixes,** in one push; a new ask gets a new PR.
 - **Every PR closes its own issue** with `Closes #<N>` first in the body; a PR delivering one part closes a sub-issue. Exceptions: an epic, an issue closed as not planned or a duplicate, a prototype branch (`prototype`).
 - **Use only the issue's named device.** Run, install or test on the hardware or simulator its Device field names, never another, and never replace a build the owner is using on hardware; if hardware is named and held by the owner, stop and report instead of using it.
+- **Shut down what the session booted.** A session that boots or attaches a simulator or emulator (a build-and-run check, a live-view panel) shuts down that device before it ends its turn with no run left on it, and never one a dev run of the owner's or another session's run still uses; list booted devices first (`xcrun simctl list devices booted`) and stop only your own. Only the loop cleans up after a session, so an interactive session that skips this leaves idle devices holding memory and CPU for days.
 - **Fix a flaky test now** in its own PR; a rerun is never the fix.
 
 ## 3. Verify
