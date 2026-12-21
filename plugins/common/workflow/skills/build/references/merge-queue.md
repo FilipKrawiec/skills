@@ -11,6 +11,7 @@ Read this when building or changing the queue that takes a project's PRs from re
 - **Events, not a timer.** A finished check, a finished review and a PR leaving draft each start the next pass. A timer is only the backup.
 - **A stopped PR frees its slot at once** and says why, once per head: a failed check with its run, a conflict, changes asked for.
 - **An approval survives a clean merge of the default branch.** Compare the PR's own diff before and after, binary content included, not the commit.
+- **A later review round gets only the changes.** Hand the reviewer the PR's own difference since the head last read whole (merge both heads with the base, then compare the two; a conflict shows as its marks, and a head that is gone means a full review), plus the earlier findings, and record that head in the verdict. A reviewer handed the whole PR each round finds something new each round, and the PR never ends. An approval of a round counts only on top of a head that was read whole.
 - **State is read from the host** on every pass, per head. A label may start a run; it is never the record of what passed. In a public repository only a trusted account's verdict counts, since anyone can comment.
 
 ## What a host does that a plan gets wrong
