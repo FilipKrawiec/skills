@@ -145,6 +145,12 @@ const blank = text => text.replace(/[^\n]/g, '_');
 const unquoted = command => command
   .replace(/(<<-?\s*(['"]?)(\w+)\2[^\n]*\n)([\s\S]*?)(\n\s*\3\b)/g, (_, open, q, tag, text, close) => open + blank(text) + close)
   .replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, m => (m[0] === '"' && m.includes('$(') ? m : m[0] + blank(m.slice(1, -1)) + m[0]));
+// The same with every quoted text and here-document on one line, to find where a call ends.
+const flat = text => '_'.repeat(text.length);
+const joined = command => command
+  .replace(/(<<-?\s*(['"]?)(\w+)\2[^\n]*)(\n(?:[\s\S]*?\n)?\s*)(\3\b)/g, (_, open, q, tag, text, close) => open + flat(text) + close)
+  .replace(/\\\n/g, '__')
+  .replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, m => m[0] + flat(m.slice(1, -1)) + m[0]);
 const STARTS = String.raw`(?:^|[;&|(\n]|\bthen\b|\bdo\b|\belse\b|\btimeout\s+\S+)\s*(?:\w+=\S*\s+)*gh\s+`;
 const CREATE = new RegExp(String.raw`${STARTS}(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+(?:create|new)\b`);
 const API = new RegExp(String.raw`${STARTS}api\b`, 'g');
@@ -153,9 +159,11 @@ const word = m => m && (m[1] ?? m[2] ?? m[3]);
 
 // Where the command opens a PR, with `gh pr create` or through REST, as a cloud session must, and that call's own text.
 function creation(command) {
-  const plain = unquoted(command);
+  const plain = unquoted(command), whole = joined(command);
   const at = (index, from, api) => {
-    const end = plain.slice(from).search(/[;&|]|(?<!\\)\n/), to = end < 0 ? undefined : from + end;
+    // A call inside a quoted `$(…)` is blanked in `whole`.
+    const text = whole.slice(from - 2, from) === plain.slice(from - 2, from) ? whole : plain;
+    const end = text.slice(from).search(/[;&|]|(?<!\\)\n/), to = end < 0 ? undefined : from + end;
     return { index, api, call: command.slice(index, to), plain: plain.slice(index, to) };
   };
   const pr = plain.match(CREATE);
@@ -172,12 +180,13 @@ const readJson = text => { try { return JSON.parse(text) ?? {}; } catch { return
 const literal = name => (name && !/[$`]/.test(name) ? name : undefined);
 // The `git add`s of a command that commits, `commit -a` as the add it stands for; null when it commits nothing.
 function staging(before) {
-  const plain = unquoted(before), calls = [...plain.matchAll(/\bgit\s+(add|commit)\b([^;&|\n]*)/g)];
+  const plain = unquoted(before), calls = [...plain.matchAll(/\bgit\s+(?:-[cC]\s+\S+\s+)*(add|commit)\b((?:\\\n|[^;&|\n])*)/g)];
   if (!calls.some(m => m[1] === 'commit')) return null;
   return calls.flatMap(m => {
     if (m[1] === 'commit') return /\s(?:-[a-z]*a[a-z]*|--all)(?=\s|$)/.test(m[2]) ? [['-u']] : [];
     const start = m.index + m[0].length - m[2].length;
-    return [[...before.slice(start, start + m[2].length).matchAll(new RegExp(WORD, 'g'))].map(word)];
+    const args = before.slice(start, start + m[2].length).replace(/\\\n/g, ' ').replace(/\s\d*[<>]+\s*\S*/g, ' ');
+    return [[...args.matchAll(new RegExp(WORD, 'g'))].map(word)];
   });
 }
 
@@ -192,13 +201,14 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
     const option = (names, text = pr.call) => word(text.match(new RegExp(`\\s(?:${names})${WORD}`)));
     const file = pr.api ? option(`--input[ =]|${FIELD}body=@`) : option('--body-file[ =]|-F[ =]?', command.slice(pr.index));
     const text = file && file !== '-' ? attempt('cat', [resolve(dir, file)]) : null;
-    const body = `${command}\n${text ?? ''}`;
+    const sent = pr.api && text ? readJson(text) : {};
+    const body = `${command}\n${sent.body ?? text ?? ''}`;
     // A body the shell puts together, or a file this command still writes, can't be read here, but its text may stand in the command.
     const unread = Boolean(file && text === null && (pr.api || file !== '-')) || (pr.api && new RegExp(`\\s${FIELD}body=["']?[$\`]`).test(pr.call));
     checkPullRequest(body, existingDir(dir), unread);
     if (unread && !CLOSES.test(command)) return;
-    const sent = pr.api && text ? readJson(text) : {};
-    const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
+    const shown = name => (pr.api && unread ? command.match(new RegExp(`"${name}"\\s*:\\s*"([^"]+)"`))?.[1] : undefined);
+    const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`) ?? shown(name)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
     checkSize(body, existingDir(dir), { base: literal(base), head: literal(head), commits: staging(before) });
   } else if (tool?.endsWith('create_pull_request')) {
     checkPullRequest(input.body ?? '', cwd);

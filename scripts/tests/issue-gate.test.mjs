@@ -256,3 +256,31 @@ test('`start` says so where `gh` cannot read the board', t => {
   assert.match(scratch(t, { noGraphql: true }).start('12').stderr, /card of #12 was not moved/);
   assert.equal(scratch(t, { board: '' }).start('12').stderr, '');
 });
+
+test('a JSON body closes its issue on any line', t => {
+  const s = scratch(t);
+  writeFileSync(join(s.repo, 'mid.json'), JSON.stringify({ body: '## What\n\nText.\n\nCloses #3\n' }));
+  assert.equal(s.pr('gh api repos/o/r/pulls --input mid.json'), 0);
+});
+
+test('a base or head after a multi-line body is read', t => {
+  const s = changed(t, 11);
+  s.git('update-ref', 'refs/remotes/origin/stack', 'HEAD');
+  s.git('update-ref', 'refs/heads/small', 'refs/remotes/origin/main');
+  const doc = `"$(cat <<'EOF'\nCloses #3\n\nIt's "quoted"; and | more\nEOF\n)"`;
+  for (const body of ['"Closes #3\n\nMore"', doc]) {
+    for (const allowed of ['--base stack', '--head small']) assert.equal(s.pr(`gh pr create --title t --body ${body} ${allowed}`), 0, body + allowed);
+    assert.equal(s.pr(`gh pr create --title t --body ${body} --base main`), 2, body);
+    assert.equal(s.pr(`gh api repos/o/r/pulls -f title=t -f body=${body} -f head=work -f base=stack`), 0, body);
+    assert.equal(s.pr(`gh api -X POST -f body=${body} -f head=work -f base=main repos/o/r/pulls`), 2, body);
+  }
+  const json = base => `gh api repos/o/r/pulls --input - <<'EOF'\n{"body":"Closes #3","head":"work","base":"${base}"}\nEOF`;
+  assert.equal(s.pr(json('stack')), 0);
+  assert.equal(s.pr(json('main')), 2);
+});
+
+test('git options, redirections and continued lines do not hide a commit', t => {
+  const s = changed(t, 11, { committed: false }), pr = '&& gh pr create --body "Closes #3"';
+  for (const commit of ['git add -A && git -c user.name=a commit -m x', 'git add -A 2>/dev/null && git commit -m x', 'git add -A >/dev/null 2>&1 && git commit -m x',
+    'git add \\\n  a.txt && git commit -m x']) assert.equal(s.pr(`${commit} ${pr}`), 2, commit);
+});
