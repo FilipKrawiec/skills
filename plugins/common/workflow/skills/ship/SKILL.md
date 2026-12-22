@@ -16,6 +16,8 @@ Where the project names a queue command, run it again after the merge, so any ot
 
 Use the project's delivery controls; invent no pipeline. Observe the merged artifact deployed: green CI is not a deployment. Production needs the owner's exact approval of that artifact.
 
+Manual tests have their step here, after the merge. File what the merged PR lists under `## Manual checks` as one issue labelled `check:manual`, unless the project's queue already did, and carry on: it holds no merge, no other issue and no epic. Whoever has the hardware or the ear records each result there; a failure becomes its own bug.
+
 ## 3. Finalize
 
 Once the artifact is deployed and accepted:
