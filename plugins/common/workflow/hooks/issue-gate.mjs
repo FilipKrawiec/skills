@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Issue gate, on in a repository that commits `.agents/issue-gate`: no file edit on a branch with no issue, and no PR whose body closes none.
 //   hook (PreToolUse, JSON on stdin)   exit 2 refuses the call, with the reason on stderr
+//   issue-gate.mjs proof               exit 2 when the PR body on stdin lacks the proof `require_proof` asks for, for a script that marks PRs ready
 //   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
 //                                      for the branch and names the PRs handed back for someone to finish first
 // The marker file may set the project's limits, one per line, each off when absent:
@@ -394,6 +395,7 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
 
 try {
   if (process.argv[2] === 'start') start(process.argv[3]);
+  else if (process.argv[2] === 'proof') checkProof(process.cwd(), { body: readFileSync(0, 'utf8') });
   else hook(JSON.parse(readFileSync(0, 'utf8')));
 } catch (error) {
   console.error(`issue-gate: ${error.message}`);
