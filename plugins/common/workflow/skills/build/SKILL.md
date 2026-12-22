@@ -24,7 +24,8 @@ Move cards per [board status](../spec/references/board-status.md).
 
 Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit.
 
-- **A turn ends only when done or blocked** on a named person or step. While work remains, keep working.
+- **A turn ends only when done or blocked** on a named person or step. While work on this issue remains, keep working.
+- **One issue per session.** Every step and every message rereads the whole conversation, so a second issue pays for the first one's again and again. Once this issue's PR is handed over, act only on that PR; the next issue starts in a fresh session or thread, and what it needs from this one goes into its issue first. Where you can't start one, name the next issue and stop. Message a finished session only when its own PR needs it.
 - **CI is the gate.** Where CI runs verify, don't run it or its affected tests locally (`tdd` Gate); without CI, run it once.
 - **The fix command owns formatting and autofixable lint;** report what it can't resolve.
 - **One PR per finished outcome.** Each push restarts CI, so push once the outcome is complete and its focused tests pass; split only where `spec` says. File anything beyond it as a follow-up issue.
