@@ -16,10 +16,13 @@ Where the project names a queue command, run it again after the merge, so any ot
 
 Use the project's delivery controls; invent no pipeline. Observe the merged artifact deployed: green CI is not a deployment. Production needs the owner's exact approval of that artifact.
 
+Manual tests have their step here, after the merge. File what the merged PR lists under `## Manual checks` as one issue labelled `check:manual`, unless the project's queue already did, and carry on: it holds no merge, no other issue and no epic. Whoever has the hardware or the ear records each result there; a failure becomes its own bug.
+
 ## 3. Finalize
 
 Once the artifact is deployed and accepted:
 
+- Check each epic of the closed issues: when this merge closed its last open sub-issue, close it by `spec`'s epic Close in this step, not later. A sweep that merges for a session runs this too.
 - Close the issues and the epic when every criterion holds, with the merge commit, run links and deployment as evidence.
 - Before closing a non-epic issue, confirm a merged PR closes it (`gh issue view <N> --json closedByPullRequestsReferences`). If none does, the PR body lacked `Closes #<N>`: report it as a finding and close the issue only once a merged PR is named as its evidence. An epic, or an issue closed as not planned or a duplicate, needs no closing PR.
 - Move each card on the board to its final column.
