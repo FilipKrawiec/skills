@@ -26,6 +26,11 @@ else if (a[0] === 'repo' && s.noGraphql) process.exit(1);
 else if (a[0] === 'repo') console.log(s.board);
 else if (s.fails || (a[0] === 'pr' && !s.pr)) process.exit(1);
 else if (a[0] === 'pr') console.log(s.pr);
+else if (a[0] === 'api' && a[3]?.includes('.body')) {
+  const [, repo, kind, n] = a[1].match('^repos/([^/]+/[^/]+)/(pulls|issues)[/?]([a-z0-9]+)');
+  if (s.repo && repo !== s.repo) process.exit(1);
+  console.log(kind === 'issues' ? s.issueBody ?? '' : /^[0-9]+$/.test(n) ? s.bodies?.[n] ?? '' : a[3].includes('"work"') ? s.bodies?.work ?? '' : '');
+}
 else if (a[0] === 'api' && /pulls/.test(a[1])) s.open ? console.log(JSON.stringify(s.open)) : process.exit(1);
 else if (a[0] === 'api') console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', labels: s.labels ?? [] }));
 else if (s.noGraphql) process.exit(1);
@@ -283,4 +288,50 @@ test('git options, redirections and continued lines do not hide a commit', t => 
   const s = changed(t, 11, { committed: false }), pr = '&& gh pr create --body "Closes #3"';
   for (const commit of ['git add -A && git -c user.name=a commit -m x', 'git add -A 2>/dev/null && git commit -m x', 'git add -A >/dev/null 2>&1 && git commit -m x',
     'git add \\\n  a.txt && git commit -m x']) assert.equal(s.pr(`${commit} ${pr}`), 2, commit);
+});
+
+const CRITERIA = '## Acceptance criteria\n- [ ] A taken email is refused.\n- [x] A free email is saved.\n\n## Non-goals\n- [ ] not one\n';
+const ROW = '| Taken email refused | sign-up form | `rejects a taken email` |\n';
+const proof = ({ rows = ROW + ROW, reads = 'the import screen, which refuses it too', text = 'None, searched the guide for "email"' } = {}) =>
+  `Closes #3\n\n## Proof\n| Criterion | Reached from | Fails without it |\n| --- | :---: | --- |\n${rows}\nAlso reads this: ${reads}\nText about it: ${text}\n\n## Notes\n| a |\n`;
+const proving = (t, body, state = {}) => scratch(t, { issueBody: CRITERIA, bodies: { 5: body, work: body }, ...state }, { limits: 'require_proof=1' });
+
+test('a PR leaves draft only when its body proves every criterion of its issue', t => {
+  const why = body => { const r = proving(t, body).hook('Bash', { command: 'gh pr ready 5' }); return [r.status, r.stderr]; };
+  assert.equal(why(proof())[0], 0);
+  for (const [body, reason] of [
+    ['Closes #3\n\n## Checks\nVerify runs the affected tests.', /no `## Proof` section/],
+    [proof({ rows: ROW }), /1 of the 2 rows/],
+    [proof({ rows: ROW + '| Free email saved | sign-up form | see the commit |\n' }), /empty answer: Free email saved/],
+    [proof({ rows: ROW + '| Free email saved | | `saves it` |\n' }), /empty answer/],
+    [proof({ reads: 'none' }), /"Also reads this"/],
+    [proof({ text: '' }), /"Text about it"/],
+    [proof({ reads: '<each other caller>' }), /"Also reads this"/],
+  ]) { const [status, err] = why(body); assert.equal(status, 2, body); assert.match(err, reason); }
+});
+
+test('the two questions take markup and a list, and a cell takes a `|` in code', t => {
+  const body = proof({ rows: ROW + '| Free email saved | `a | b` | `saves it` |\n', reads: '\n\n- the import screen' }).replace('Text about it:', '- **Text about it:**');
+  assert.equal(proving(t, body).pr('gh pr ready 5'), 0);
+});
+
+test('every way out of draft is held to the proof, and only that', t => {
+  const s = proving(t, 'Closes #3');
+  for (const command of ['gh pr ready', 'gh pr ready 5 --repo o/r', 'gh pr ready work', 'gh pr ready https://github.com/o/r/pull/5', 'git push && gh pr ready 5 2>&1 | tail -1',
+    'gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review', `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
+    'gh pr create --title t --body "Closes #3"', 'gh api repos/o/r/pulls -f title=t -f body="Closes #3" -f head=work']) assert.equal(s.pr(command), 2, command);
+  for (const command of ['gh pr ready 5 --undo', 'gh pr ready "$PR"', 'grep "gh pr ready 5" .', 'gh pr view 5', 'gh pr create --draft --body "Closes #3"', 'gh pr create -d --body "Closes #3"',
+    'gh api repos/o/r/pulls -f title=t -f body="Closes #3" -F draft=true']) assert.equal(s.pr(command), 0, command);
+  assert.equal(s.hook('mcp__github__update_pull_request', { pullNumber: 5, draft: false }).status, 2);
+  assert.equal(s.hook('mcp__github__update_pull_request', { pullNumber: 5, draft: false, body: proof() }).status, 0);
+  assert.equal(s.hook('mcp__github__update_pull_request', { pullNumber: 5, title: 't' }).status, 0);
+  assert.equal(s.hook('mcp__github__create_pull_request', { body: 'Closes #3', draft: true }).status, 0);
+  assert.equal(s.hook('mcp__github__create_pull_request', { body: 'Closes #3' }).status, 2);
+});
+
+test('the proof is asked only where the project asks, and never where `gh` cannot answer', t => {
+  assert.equal(scratch(t, { bodies: { 5: 'Closes #3' } }, { limits: 'max_open_prs=4\n' }).pr('gh pr ready 5'), 0);
+  assert.equal(proving(t, 'Closes #3', { fails: true }).pr('gh pr ready 5'), 0);
+  assert.equal(proving(t, proof({ rows: ROW }), { issueBody: 'No criteria listed.' }).pr('gh pr ready 5'), 0);
+  assert.match(scratch(t, {}, { limits: 'require_proof=1' }).start('12').stdout, /leaves draft only with a `## Proof`/);
 });

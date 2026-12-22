@@ -5,6 +5,7 @@
 // The marker file may set the project's limits, one per line, each off when absent:
 //   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue; those that wait for the owner don't count
 //   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
+//   require_proof=1         a PR leaves draft only when its body proves each criterion of its issue (`build`, Hand over)
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,7 @@ const gatedRoot = dir => {
   const root = attempt('git', ['rev-parse', '--show-toplevel'], dir);
   return root && existsSync(join(root, '.agents/issue-gate')) ? root : null;
 };
-const LIMITS = ['max_open_prs', 'max_changed_lines'];
+const LIMITS = ['max_open_prs', 'max_changed_lines', 'require_proof'];
 const settings = root => readFileSync(join(root, '.agents/issue-gate'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'))
   .map(line => ({ line, name: line.split('=')[0].trim(), value: line.match(/=\s*(\d+)$/)?.[1] }));
 const limit = (root, name) => Number(settings(root).find(setting => setting.name === name)?.value ?? 0);
@@ -60,6 +61,7 @@ function start(number) {
   console.log(`${branch}: issue #${number}${card ? ', card In progress' : ''}`);
   const lines = root && limit(root, 'max_changed_lines');
   if (lines) console.log(`Plan its PR under ${lines} changed lines, tests and generated files included; if it would pass that, split the issue now (\`spec\`).`);
+  if (root && limit(root, 'require_proof')) console.log('Its PR leaves draft only with a `## Proof` section in its body (`build`, Hand over): plan the test of each criterion, and what else reads what you change, now.');
   if (!issue) console.error(`issue-gate: gh could not read #${number}; check the issue and its card yourself.`);
   else if (found === null || (found && !card)) console.error(`issue-gate: the card of #${number} was not moved; add it to the board yourself.`);
 }
@@ -108,6 +110,62 @@ function checkSize(body, dir, change) {
   if (lines === null || lines <= max) return;
   refuse(`This PR changes ${lines} lines and this project's limit is ${max}: large PRs fail more checks and take longer to merge. ` +
     'Split it into PRs that each work on their own (`spec`), or, where that is impossible, add a line `Size: <why>` to its body.');
+}
+
+const PROOF = `Add this to the PR body, from what you ran and searched, not from memory:
+
+## Proof
+| Criterion | Reached from | Fails without it |
+| --- | --- | --- |
+| <the issue's words, one row each> | <the screen, command or call where the running product gets there> | <the test you saw fail with the code taken out, or the named evidence> |
+
+Also reads this: <each other caller, screen, saved state, undo or restart that meets what you changed, and what it does now>
+Text about it: <each help, guide, comment or tool description that names it, found by search and true now>
+
+A row you can't fill is work left, not a row to word around: finish it, or take the criterion out of the issue first. Where one command edits the body and marks the PR ready, run the edit first.`;
+const ANSWERED = /[\p{L}\p{N}]/u;
+const HOLLOW = /^\W*(?:n\/?a|none|no|yes|done|ok|tbd|todo|pending|see (?:the )?(?:commit|diff|above|tests?)|<.*>)\W*$/i;
+const answers = text => ANSWERED.test(text ?? '') && !HOLLOW.test(text);
+const section = (text, title) => {
+  const lines = text.replace(/\r/g, '').split('\n'), at = lines.findIndex(line => /^#+\s/.test(line) && title.test(line));
+  if (at < 0) return null;
+  const depth = lines[at].match(/^#+/)[0].length;
+  const end = lines.findIndex((line, i) => i > at && (line.match(/^(#+)\s/)?.[1].length ?? 99) <= depth);
+  return lines.slice(at + 1, end < 0 ? undefined : end).join('\n');
+};
+
+// What the body leaves unproved, in words; null when every criterion has its row and both questions an answer.
+function unproved(body, issue) {
+  const proof = section(body, /^#+\s+Proof\b/i);
+  if (proof === null) return 'its body has no `## Proof` section';
+  // Backticked text may hold a `|`, which splits no cell there.
+  const rows = proof.split('\n').filter(line => /^\s*\|/.test(line)).map(line => line.replace(/`[^`]*`/g, code => code.replaceAll('|', '/'))
+    .trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim()));
+  const filled = rows.slice(rows.findIndex(cells => cells.every(cell => /^:?-+:?$/.test(cell))) + 1);
+  const wanted = Math.max(1, (section(issue, /criteria/i) ?? '').split('\n').filter(line => /^[-*] \[[ x]\]/i.test(line)).length);
+  if (filled.length < wanted) return `its Proof has ${filled.length} of the ${wanted} rows its issue's criteria need`;
+  const hollow = filled.find(cells => cells.length < 3 || !cells.slice(0, 3).every(answers));
+  if (hollow) return `this row of its Proof has an empty answer: ${hollow.join(' | ')}`;
+  // "None" is an answer to these two once it says what was searched.
+  const questions = ['Also reads this', 'Text about it'];
+  const parts = proof.split(new RegExp(`^\\W*(${questions.join('|')})\\W*?:`, 'im'));
+  const open = questions.find(name => !answers(parts[parts.findIndex(part => part.toLowerCase() === name.toLowerCase()) + 1]));
+  return open ? `its Proof doesn't answer "${open}"` : null;
+}
+
+function checkProof(dir, { body, number, repo = '{owner}/{repo}' }) {
+  const root = gatedRoot(dir);
+  if (!root || !limit(root, 'require_proof')) return;
+  const read = (path, query) => attempt('gh', ['api', `repos/${repo}/${path}`, '--jq', query], dir);
+  if (body === undefined) {
+    const branch = attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], dir);
+    body = /^\d+$/.test(number ?? '') ? read(`pulls/${number}`, '.body // ""')
+      : read('pulls?state=open&per_page=100', `map(select(.head.ref==${JSON.stringify(number ?? branch ?? '')}))[0]|select(.)|.body // ""`);
+    if (!body) return; // no such PR, or a `gh` that cannot answer: never blocks
+  }
+  const issue = body.match(CLOSES)?.[2] ?? body.match(/\b(?:refs?|part of):?\s+#(\d+)/i)?.[1];
+  const missing = unproved(body, (issue && read(`issues/${issue}`, '.body // ""')) ?? '');
+  if (missing) refuse(`This PR can't leave draft: ${missing}. ${PROOF}`);
 }
 
 // A branch checked out afresh carries no record; its PR still names the issue.
@@ -174,6 +232,30 @@ function creation(command) {
     /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(found.plain) && !/(?:-X|--method)[ =]?GET\b/.test(found.plain));
 }
 
+// Where the command takes a PR out of draft, and which one; no number means the branch's own.
+function readying(command) {
+  const plain = unquoted(command), whole = joined(command);
+  const pr = plain.match(new RegExp(String.raw`${STARTS}(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+ready\b`));
+  if (pr) {
+    const from = pr.index + pr[0].length, end = whole.slice(from).search(/[;&|)]|(?<!\\)\n/);
+    const rest = command.slice(from, end < 0 ? undefined : from + end);
+    if (/\s--undo\b/.test(rest)) return null;
+    const repo = command.slice(pr.index, from + rest.length).match(/\s(?:-R|--repo)[\s=]["']?([\w.-]+\/[\w.-]+)/)?.[1];
+    const name = rest.replace(/\s(?:-R|--repo)[\s=]\S+/, '').replace(/\s\d*[<>]+\s*\S*/g, ' ').match(new RegExp(`^\\s+(?!-)${WORD}`));
+    const named = word(name), url = named?.match(/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
+    if (named && !literal(named)) return null;
+    return { index: pr.index, number: url?.[2] ?? named, repo: url?.[1] ?? repo };
+  }
+  for (const m of plain.matchAll(API)) {
+    const end = whole.slice(m.index + m[0].length).search(/[;&|]|(?<!\\)\n/);
+    const call = command.slice(m.index, end < 0 ? undefined : m.index + m[0].length + end);
+    const rest = call.match(/repos\/([\w.{}-]+\/[\w.{}-]+)\/pulls\/(\d+)\/ccr\/ready_for_review/);
+    if (rest) return { index: m.index, number: rest[2], repo: rest[1] };
+    if (/\sgraphql\b/.test(call) && /\bmarkPullRequestReadyForReview\b/.test(call)) return { index: m.index };
+  }
+  return null;
+}
+
 const FIELD = `(?:-f|-F|--field|--raw-field)[ =]["']?`;
 const readJson = text => { try { return JSON.parse(text) ?? {}; } catch { return {}; } };
 // What only the shell knows is no name.
@@ -190,14 +272,20 @@ function staging(before) {
   });
 }
 
+const movedTo = (before, cwd) => {
+  const moved = [...before.matchAll(new RegExp(`(?:^|[;&\\n])\\s*cd\\s+${WORD}`, 'g'))].at(-1);
+  return moved ? resolve(cwd, word(moved)) : cwd;
+};
+
 function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) {
   if (tool === 'Bash') {
     const command = input.command ?? '';
+    const ready = readying(command);
+    if (ready) checkProof(existingDir(movedTo(command.slice(0, ready.index), cwd)), ready);
     const pr = creation(command);
     if (!pr) return;
     const before = command.slice(0, pr.index);
-    const moved = [...before.matchAll(new RegExp(`(?:^|[;&\\n])\\s*cd\\s+${WORD}`, 'g'))].at(-1);
-    const dir = moved ? resolve(cwd, word(moved)) : cwd;
+    const dir = movedTo(before, cwd);
     const option = (names, text = pr.call) => word(text.match(new RegExp(`\\s(?:${names})${WORD}`)));
     const file = pr.api ? option(`--input[ =]|${FIELD}body=@`) : option('--body-file[ =]|-F[ =]?', command.slice(pr.index));
     const text = file && file !== '-' ? attempt('cat', [resolve(dir, file)]) : null;
@@ -210,9 +298,15 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
     const shown = name => (pr.api && unread ? command.match(new RegExp(`"${name}"\\s*:\\s*"([^"]+)"`))?.[1] : undefined);
     const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`) ?? shown(name)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
     checkSize(body, existingDir(dir), { base: literal(base), head: literal(head), commits: staging(before) });
+    const draft = pr.api ? sent.draft === true || new RegExp(`\\s${FIELD}draft=["']?true\\b`).test(pr.call) : /\s(?:--draft(?!=false)|-[a-zA-Z]*d[a-zA-Z]*)(?=\s|$)/.test(pr.plain);
+    if (!draft && !unread) checkProof(existingDir(dir), { body });
+  } else if (tool?.endsWith('update_pull_request')) {
+    const { owner, repo, body } = input;
+    if (input.draft === false) checkProof(cwd, { body, number: String(input.pullNumber ?? input.pull_number ?? ''), ...(owner && repo ? { repo: `${owner}/${repo}` } : {}) });
   } else if (tool?.endsWith('create_pull_request')) {
     checkPullRequest(input.body ?? '', cwd);
     checkSize(input.body ?? '', cwd, { base: input.base, head: input.head });
+    if (input.draft !== true) checkProof(cwd, { body: input.body ?? '' });
   } else {
     const path = input.file_path ?? input.notebook_path;
     if (path) checkEdit(resolve(cwd, path));
