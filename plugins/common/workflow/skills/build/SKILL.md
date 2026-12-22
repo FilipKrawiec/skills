@@ -41,8 +41,9 @@ Where `AGENTS.md` says the project's queue reviews and merges, label an owner sl
 1. Run the result and judge it against the outcome as the user experiences it, plainly and specifically, with the internals held to the standard of the surface; then trace each criterion to production code and to a test that fails without it (when in doubt, remove the code and run that test). New behaviour without a real test is a Blocker; so is an [inventory](../spec/references/inventory.md) row this PR delivers without passing evidence, or a settled row's test expectation changed without the owner's quoted word.
 2. Check correctness: edge cases, failure paths, security, data loss, outside callers, slow patterns.
 3. Check fit with the repository's rules, citing `file:line`.
-4. On a later round, judge only what changed since the last head read whole, and settle its findings.
-5. Report verified defects only, each tagged Blocker, Important or Nit with one concrete reason. Blocker or Important means `changes`; so does, on the first verdict only, a Nit whose fix belongs in this PR. A metadata-only finding (body, title, labels) is a Nit with the corrected text, never a reason for `changes`.
+4. An outstanding manual test never blocks, even one an older issue lists as a criterion, once its code is there and automated tests prove what they can. List it under `## Manual checks` in the PR.
+5. On a later round, judge only what changed since the last head read whole, and settle its findings.
+6. Report verified defects only, each tagged Blocker, Important or Nit with one concrete reason. Blocker or Important means `changes`; so does, on the first verdict only, a Nit whose fix belongs in this PR. A metadata-only finding (body, title, labels) is a Nit with the corrected text, never a reason for `changes`.
 
 Risk: R0 reverts trivially, R1 by revert, R2 loses data, money or access, or can't be undone. R0 and R1 get the standard tier; R2 and gated paths (auth, payments, migrations, release) the strong tier. The reviewer reads CI's results without re-running.
 
