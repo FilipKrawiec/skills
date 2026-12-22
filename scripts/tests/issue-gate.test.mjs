@@ -146,6 +146,12 @@ test('a prototype starts at the limit, for it opens no PR', t => {
   assert.equal(s.git('config', 'branch.proto/dial.issue'), '12');
 });
 
+test('a prototype is told nothing about its PR: no size to plan, no test of each criterion', t => {
+  const s = scratch(t, {}, { limits: 'max_changed_lines=10\nrequire_proof=1\n' });
+  s.git('symbolic-ref', 'HEAD', 'refs/heads/proto/dial');
+  assert.doesNotMatch(s.start('12').stdout, /Plan its PR|Proof/);
+});
+
 // The branch adds `lines` lines to what origin/main holds.
 function changed(t, lines, { limits = 'max_open_prs=4\nmax_changed_lines=10\n', committed = true } = {}) {
   const s = scratch(t, {}, { limits });
