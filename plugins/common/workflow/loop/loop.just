@@ -1,6 +1,6 @@
 # Thin delivery loop: `just loop <epic>` takes each open slice of an epic, in blocked-by order, through an implementer session and a fresh reviewer session ($AGENT_CMD
 # reads the prompt on stdin) to a PR marked ready, then enables squash auto-merge on it: GitHub merges once the required checks pass. AUTO_MERGE=0, or the OWNER_LABEL
-# on the slice, leaves the PR ready for the owner to merge. ASSIGNEE (default: nobody) is assigned each PR it opens; the owner reviews only what waits for them. VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is
+# on the slice, leaves the PR ready for the owner to merge. After the last slice, a PR of its own that has auto-merge on and fell behind the default branch gets it merged in, one PR at a time, for up to DRAIN_SECS. ASSIGNEE (default: nobody) is assigned each PR it opens; the owner reviews only what waits for them. VERIFY_CMD (the verify command in the project's AGENTS.md) is required; FIX_CMD (its fix command) is
 # optional and run before the gate. CHECK_CMD (optional, else the focused tests) is the implementer's gate where CI runs VERIFY_CMD; only REQUIRED_CHECKS=none runs it
 # locally. While no required check is reported the loop waits as long as any PR check is pending, up to CHECK_WAIT_SECS (3600); CHECK_POLLS (60) counts only polls with
 # nothing pending. A required check never reported stops the slice (`no required check reported`) with its PR a draft and unlabelled, so a rerun resumes it. `just loop
@@ -30,7 +30,6 @@ export QUEUE_LABEL := env('QUEUE_LABEL', 'review:queued')
 export QUEUE_CMD := env('QUEUE_CMD', '')
 export REVIEW_CMD := env('REVIEW_CMD', '')
 export DRAIN_SECS := env('DRAIN_SECS', '3600')
-
 loop epic dry='':
     #!/usr/bin/env bash
     set -uo pipefail
@@ -97,6 +96,7 @@ loop epic dry='':
     drain() { local c end # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
       [ -n "$QUEUE_CMD" ] || return 0; end=$((SECONDS+DRAIN_SECS)); while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
         [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still queued after DRAIN_SECS=$DRAIN_SECS"; return; }; nap; done; }
+    settle() { local end a; case $DRAIN_SECS in ''|*[!0-9]*) return 0;; esac; end=$((SECONDS+DRAIN_SECS)); [ "$AUTO_MERGE" = 1 ] || return 0; while [ ! -e .loop-pause ] && [ "$SECONDS" -lt "$end" ]; do a=$(gh pr list --state open --limit 200 --json number,headRefName,mergeStateStatus,autoMergeRequest --jq '[.[]|select(.autoMergeRequest!=null and (.headRefName|startswith("loop/")))] as $p|if any($p[]; .mergeStateStatus!="BEHIND" and .mergeStateStatus!="DIRTY") then "wait" elif any($p[]; .mergeStateStatus=="BEHIND") then "update \(first($p[]|select(.mergeStateStatus=="BEHIND")).number)" else "done" end' 2>/dev/null) || return 0; case $a in "update "*) gh api -X PUT "repos/$R/pulls/${a#update }/update-branch" >/dev/null 2>&1 && say "PR #${a#update } was behind $DEF; merged $DEF into it" || { say "PR #${a#update } is behind $DEF and could not be updated; it waits for the owner"; return 0; };; wait) ;; *) return 0;; esac; nap; done; }
     owner_lane() { [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; } # it waits for the owner's merge
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
       if owner_lane; then own; say "PR #$PR waits for the owner to merge"
@@ -130,4 +130,4 @@ loop epic dry='':
           fb="$iss"$'\n\n'"Fix every Blocker and Important finding; also fix each Nit the review says belongs in this PR, and judge the other Nits (fix it if cheap and in scope, else file a follow-up issue):"$'\n'"$(verdict "$head" .body)"; fi
         [ -n "$bad" ] || reviews=$((reviews+1)); [ $round = 1 ] || { [ $round = 2 ] && [ -z "$bad" ] && [ $reviews = 1 ] && ! approved "$head"; } || stop "not approved after one fix round"; done # a check fix before the first verdict does not use up the review's fix round
       gh pr comment "$PR" --body "loop run log"$'\n'"$LOG" >/dev/null; done
-    drain; for s in $slices; do [ -n "${DONE[$s]:-}" ] || echo "not delivered: #$s"; done; exit 0
+    settle; drain; for s in $slices; do [ -n "${DONE[$s]:-}" ] || echo "not delivered: #$s"; done; exit 0
