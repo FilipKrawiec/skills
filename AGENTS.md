@@ -7,6 +7,7 @@ active_skills:
   - ship
   - improve
   - prototype
+  - teach-me
 
 build_tools:
   just:
@@ -53,7 +54,7 @@ The owner is asked to act at three gates only: production release (exact product
 
 A compact, agent-agnostic skill library. Its workflow skills govern consuming product repositories; maintaining the library does not initiate their product-health or runtime setup. This is a public repository: no proprietary, client or secret material.
 
-- `plugins/common/*/skills/`: canonical portable skills (YAML and Markdown). `plugins/common/workflow/agents/` holds the two session prompts the loop reads; `plugins/common/workflow/loop/` holds the loop, its pre-push hook and the protection check, the only scripts.
+- `plugins/common/*/skills/`: canonical portable skills (YAML and Markdown). `plugins/common/workflow/agents/` holds the two session prompts the loop reads; `plugins/common/workflow/loop/` holds the loop, its pre-push hook and the protection check; `plugins/common/workflow/hooks/` holds the issue gate. These are the only scripts.
 - `docs/`: ADRs (`docs/adr/`, baseline `001-provider-neutral-project-verification.md`), measurement and durable records. See `CONTRIBUTING.md` for authoring.
 - Diagrams in portable skills and docs use ASCII or Unicode box drawings and Markdown tables; GitHub issue and PR text may use fenced `mermaid` with a text explanation.
 

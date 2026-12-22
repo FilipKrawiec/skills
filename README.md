@@ -15,7 +15,7 @@ You approve milestone direction and production candidates. The team owns refinem
 | Package | Skills |
 | --- | --- |
 | Core | `architecture` |
-| Workflow | `spec`, `build`, `tdd`, `ship`, `improve`, `prototype` |
+| Workflow | `spec`, `build`, `tdd`, `ship`, `improve`, `prototype`, `teach-me` |
 
 The implementer and the reviewer are two fresh agent sessions the `just` loop starts for each slice; the host assigns the models, and the library adds no role registry of its own.
 
@@ -40,6 +40,14 @@ claude plugin marketplace add FilipKrawiec/skills
 claude plugin install core@skills
 claude plugin install workflow@skills
 ```
+
+A third-party marketplace does not update itself unless told to. Declare it with `autoUpdate` in the project's `.claude/settings.json`:
+
+```json
+{ "extraKnownMarketplaces": { "skills": { "source": { "source": "github", "repo": "FilipKrawiec/skills" }, "autoUpdate": true } } }
+```
+
+A session loads plugin versions when it starts, so restart it (or run `/reload-plugins`) after an update. Plugins added on claude.ai load beside these in the desktop app: remove any older or renamed copy there, or its skills can be picked instead.
 
 Then check out this repository once, anywhere, for the loop files; the later steps call that checkout `$LIB`:
 
