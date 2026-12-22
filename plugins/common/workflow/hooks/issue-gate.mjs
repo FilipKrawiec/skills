@@ -4,7 +4,7 @@
 //   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
 //                                      for the branch and names the PRs handed back for someone to finish first
 // The marker file may set the project's limits, one per line, each off when absent:
-//   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue; those that wait for the owner don't count
+//   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue and on a `proto/` branch; those that wait for the owner don't count
 //   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
 //   require_proof=1         a PR leaves draft only when its body proves each criterion of its issue (`build`, Hand over)
 import { execFileSync } from 'node:child_process';
@@ -60,7 +60,8 @@ function start(number) {
     refuse(`#${started.number} is already open for #${number}. Continue it: check out its branch, ${started.ref}, and run this again there. ` +
       `Where you can't push to that branch, build on its commits in yours, close #${started.number} and run this again.`);
   }
-  const feature = issue && !issue.labels.includes('type:bug');
+  // A prototype (`prototype`, on `proto/<slug>`) opens no PR, so it waits for none.
+  const feature = issue && !issue.labels.includes('type:bug') && !branch.startsWith('proto/');
   if (feature) checkOpenPullRequests(root, others);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);
   const found = issue && board(cwd);

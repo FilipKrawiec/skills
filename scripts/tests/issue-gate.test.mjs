@@ -139,6 +139,13 @@ test('a bug, the PR of this branch, PRs that wait for the owner, an unreadable l
   ]) assert.equal(scratch(t, state, options).start('12').status, 0, JSON.stringify([state, options]));
 });
 
+test('a prototype starts at the limit, for it opens no PR', t => {
+  const s = scratch(t, { open: [open(1), open(2)] }, { limits: 'max_open_prs=2\n' });
+  s.git('symbolic-ref', 'HEAD', 'refs/heads/proto/dial');
+  assert.equal(s.start('12').status, 0);
+  assert.equal(s.git('config', 'branch.proto/dial.issue'), '12');
+});
+
 // The branch adds `lines` lines to what origin/main holds.
 function changed(t, lines, { limits = 'max_open_prs=4\nmax_changed_lines=10\n', committed = true } = {}) {
   const s = scratch(t, {}, { limits });
