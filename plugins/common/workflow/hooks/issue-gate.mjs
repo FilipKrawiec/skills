@@ -9,7 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -145,7 +145,7 @@ function answerTo(question, lines) {
   const said = [lines[at].replace(label, '')];
   for (let i = at + 1, blank = false; i < lines.length && !label.test(lines[i]) && !/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i]); i++) {
     if (!lines[i].trim()) blank = true;
-    else if (/^[\s_*🤖]*(?:Generated (?:with|by)\b|Co-Authored-By:|https?:\S+$)/iu.test(lines[i])) break;
+    else if (/^(?:[\s_🤖]|\*(?!\s))*(?:Generated (?:with|by)\b|Co-Authored-By:|https?:\S+$)/iu.test(lines[i])) break;
     else if (blank && said.some(line => line.replace(/\W/g, '')) && !/^\s*(?:[-*+]|\d+[.)])\s/.test(lines[i])) break;
     else { said.push(lines[i]); blank = false; }
   }
@@ -288,13 +288,15 @@ function readying(command) {
 const DOCS = /^([^\n]*?)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n\s*\3\b/gm;
 function givenBody(before, call, file, text) {
   const literalDoc = m => (m[2] || !/[$`]/.test(m[5]) ? m[5] : undefined);
-  const into = m => `${m[1]} ${m[4]}`.match(new RegExp(`>\\s*${WORD}`))?.slice(1).includes(file);
-  const writes = file ? [...before.matchAll(DOCS)].filter(into) : [];
-  // A file made in steps, or by a script, is the shell's to know.
-  if (writes.length || (file && before.includes(`>> ${file}`))) return writes.length === 1 && /\bcat\b/.test(writes[0][1]) && !before.includes('>>') ? literalDoc(writes[0]) : undefined;
+  const name = file && file !== '-' ? basename(file) : undefined;
+  if (name && before.includes(name)) {
+    // Judged only when one plain `cat` writes it whole; made in steps, or by a script, it is the shell's to know.
+    const writes = [...before.matchAll(DOCS)].filter(m => /\bcat\s*(?:>\s*\S+\s*)?$/.test(m[1]) && /(?<!>)>(?!>)/.test(m[1] + m[4]) && (m[1] + m[4]).includes(name));
+    return writes.length === 1 && before.split(name).length === 2 ? literalDoc(writes[0]) : undefined;
+  }
   if (text !== null) return text;
   const docs = [...call.matchAll(DOCS)];
-  if (docs.length) return docs.length === 1 && !/\b(?:python3?|node|jq)\b/.test(docs[0][1]) ? literalDoc(docs[0]) : undefined;
+  if (docs.length) return docs.length === 1 && !/\$\((?!\s*cat\s*$)[^()]*$/.test(docs[0][1]) ? literalDoc(docs[0]) : undefined;
   const m = call.match(/\s(?:--body[ =]|-b ?|(?:-f|-F|--field|--raw-field)[ =]body=)(?:"((?:\\[^]|[^"\\])*)"|'([^']*)')/) ??
     call.match(/\s(?:-f|-F|--field|--raw-field)[ =](?:"body=((?:\\[^]|[^"\\])*)"|'body=([^']*)')/);
   if (!m || (m[1] && /(?<!\\)[$`]/.test(m[1]))) return undefined;
