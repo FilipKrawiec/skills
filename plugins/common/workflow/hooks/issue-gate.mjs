@@ -123,48 +123,73 @@ Also reads this: <each other caller, screen, saved state, undo or restart that m
 Text about it: <each help, guide, comment or tool description that names it, found by search and true now>
 
 A row you can't fill is work left, not a row to word around: finish it, or take the criterion out of the issue first. Where one command edits the body and marks the PR ready, run the edit first.`;
-const ANSWERED = /[\p{L}\p{N}]/u;
-const HOLLOW = /^\W*(?:n\/?a|none|no|yes|done|ok|tbd|todo|pending|see (?:the )?(?:commit|diff|above|tests?)|<.*>)\W*$/i;
-const answers = text => ANSWERED.test(text ?? '') && !HOLLOW.test(text);
-const section = (text, title) => {
-  const lines = text.replace(/\r/g, '').split('\n'), at = lines.findIndex(line => /^#+\s/.test(line) && title.test(line));
+const HOLLOW = /^\W*(?:n\/?a|none|no|yes|done|ok|tbd|todo|pending|see (?:the )?(?:commit|diff|above|tests?))?\W*$/i;
+// Code is an answer whatever it names; `<two words or more>` is the template's own text.
+const answers = text => { const said = text.replace(/`[^`]+`/g, 'code').replace(/<[^<>]*\s[^<>]*>/g, ''); return /[\p{L}\p{N}]/u.test(said) && !HOLLOW.test(said); };
+
+// The lines under a heading, or under a bold label that stands as one, without fenced code.
+function section(text, title) {
+  let fenced = false;
+  const lines = text.replace(/\r/g, '').split('\n').filter(line => { const fence = /^\s*(?:```|~~~)/.test(line); if (fence) fenced = !fenced; return !fence && !fenced; });
+  const level = line => line.match(/^(#+)\s/)?.[1].length ?? (/^\*\*[^*]+\*\*:?\s*$/.test(line) ? 7 : 0);
+  const at = lines.findIndex(line => level(line) && title.test(line));
   if (at < 0) return null;
-  const depth = lines[at].match(/^#+/)[0].length;
-  const end = lines.findIndex((line, i) => i > at && (line.match(/^(#+)\s/)?.[1].length ?? 99) <= depth);
-  return lines.slice(at + 1, end < 0 ? undefined : end).join('\n');
-};
+  const end = lines.findIndex((line, i) => i > at && level(line) && level(line) <= level(lines[at]));
+  return lines.slice(at + 1, end < 0 ? undefined : end);
+}
+
+// What follows a question: the rest of its line, the lines below it, and a list after a blank line. A footer is no answer.
+function answerTo(question, lines) {
+  const label = /^\W*(?:Also reads this|Text about it)\W*?:/i, at = lines.findIndex(line => label.test(line) && line.toLowerCase().includes(question.toLowerCase()));
+  if (at < 0) return '';
+  const said = [lines[at].replace(label, '')];
+  for (let i = at + 1, blank = false; i < lines.length && !label.test(lines[i]) && !/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i]); i++) {
+    if (!lines[i].trim()) blank = true;
+    else if (blank && !/^\s*(?:[-*+]|\d+[.)])\s/.test(lines[i])) break;
+    else { said.push(lines[i]); blank = false; }
+  }
+  return said.join('\n');
+}
 
 // What the body leaves unproved, in words; null when every criterion has its row and both questions an answer.
 function unproved(body, issue) {
   const proof = section(body, /^#+\s+Proof\b/i);
   if (proof === null) return 'its body has no `## Proof` section';
   // Backticked text may hold a `|`, which splits no cell there.
-  const rows = proof.split('\n').filter(line => /^\s*\|/.test(line)).map(line => line.replace(/`[^`]*`/g, code => code.replaceAll('|', '/'))
-    .trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim()));
-  const filled = rows.slice(rows.findIndex(cells => cells.every(cell => /^:?-+:?$/.test(cell))) + 1);
-  const wanted = Math.max(1, (section(issue, /criteria/i) ?? '').split('\n').filter(line => /^[-*] \[[ x]\]/i.test(line)).length);
-  if (filled.length < wanted) return `its Proof has ${filled.length} of the ${wanted} rows its issue's criteria need`;
-  const hollow = filled.find(cells => cells.length < 3 || !cells.slice(0, 3).every(answers));
+  const cells = line => line.replace(/`[^`]*`/g, code => code.replaceAll('|', '/')).trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim());
+  const first = proof.findIndex(line => line.includes('|') && cells(line).every(cell => /^:?-+:?$/.test(cell))) + 1;
+  const last = proof.findIndex((line, i) => i >= first && !/^\s*\|/.test(line));
+  const rows = first ? proof.slice(first, last < 0 ? undefined : last).map(cells) : [];
+  const wanted = Math.max(1, (section(issue, /criteria/i) ?? []).filter(line => /^[-*] \[[ x]\]/i.test(line)).length);
+  if (rows.length < wanted) return `its Proof has ${rows.length} of the ${wanted} rows its issue's criteria need`;
+  const hollow = rows.find(row => row.length < 3 || !row.slice(0, 3).every(answers));
   if (hollow) return `this row of its Proof has an empty answer: ${hollow.join(' | ')}`;
   // "None" is an answer to these two once it says what was searched.
-  const questions = ['Also reads this', 'Text about it'];
-  const parts = proof.split(new RegExp(`^\\W*(${questions.join('|')})\\W*?:`, 'im'));
-  const open = questions.find(name => !answers(parts[parts.findIndex(part => part.toLowerCase() === name.toLowerCase()) + 1]));
+  const open = ['Also reads this', 'Text about it'].find(question => !answers(answerTo(question, proof)));
   return open ? `its Proof doesn't answer "${open}"` : null;
 }
 
-function checkProof(dir, { body, number, repo = '{owner}/{repo}' }) {
+// Whether a call is about this checkout's repository: the setting is that repository's own.
+function isHere(repo, dir) {
+  const here = attempt('git', ['remote', 'get-url', 'origin'], dir)?.replace(/(?:\.git)?\/?$/, '').split(/[/:]/).slice(-2).join('/');
+  return !repo || /[{}$]/.test(repo) || !here || here.toLowerCase() === repo.toLowerCase();
+}
+
+function checkProof(dir, { body, number, id, repo }) {
   const root = gatedRoot(dir);
-  if (!root || !limit(root, 'require_proof')) return;
-  const read = (path, query) => attempt('gh', ['api', `repos/${repo}/${path}`, '--jq', query], dir);
+  if (!root || !limit(root, 'require_proof') || !isHere(repo, dir)) return;
+  const read = (path, query) => attempt('gh', ['api', `repos/{owner}/{repo}/${path}`, '--jq', query], dir);
   if (body === undefined) {
-    const branch = attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], dir);
-    body = /^\d+$/.test(number ?? '') ? read(`pulls/${number}`, '.body // ""')
-      : read('pulls?state=open&per_page=100', `map(select(.head.ref==${JSON.stringify(number ?? branch ?? '')}))[0]|select(.)|.body // ""`);
-    if (!body) return; // no such PR, or a `gh` that cannot answer: never blocks
+    const branch = number ?? attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], dir) ?? '';
+    const own = id ? `.node_id==${JSON.stringify(id)}` : `.head.ref==${JSON.stringify(branch)}`;
+    const found = /^\d+$/.test(number ?? '') ? read(`pulls/${number}`, '{body}') : read('pulls?state=open&per_page=100', `map(select(${own}))[0]|select(.)|{body}`);
+    if (!found) return; // no such PR, or a `gh` that cannot answer: never blocks
+    body = JSON.parse(found).body ?? '';
   }
-  const issue = body.match(CLOSES)?.[2] ?? body.match(/\b(?:refs?|part of):?\s+#(\d+)/i)?.[1];
-  const missing = unproved(body, (issue && read(`issues/${issue}`, '.body // ""')) ?? '');
+  const [, from, closed] = body.match(CLOSES) ?? [];
+  const elsewhere = from && from !== '#' && !isHere(from.replace(/^https:\/\/github\.com\/|\/issues\/$|#$/g, ''), dir);
+  const issue = closed ?? body.match(/\b(?:refs?|part of):?\s+#(\d+)/i)?.[1];
+  const missing = unproved(body, (issue && !elsewhere && read(`issues/${issue}`, '.body // ""')) || '');
   if (missing) refuse(`This PR can't leave draft: ${missing}. ${PROOF}`);
 }
 
@@ -232,28 +257,38 @@ function creation(command) {
     /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(found.plain) && !/(?:-X|--method)[ =]?GET\b/.test(found.plain));
 }
 
-// Where the command takes a PR out of draft, and which one; no number means the branch's own.
+// The PRs a command takes out of draft; one with neither number nor id is the branch's own.
 function readying(command) {
   const plain = unquoted(command), whole = joined(command);
-  const pr = plain.match(new RegExp(String.raw`${STARTS}(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+ready\b`));
-  if (pr) {
-    const from = pr.index + pr[0].length, end = whole.slice(from).search(/[;&|)]|(?<!\\)\n/);
-    const rest = command.slice(from, end < 0 ? undefined : from + end);
-    if (/\s--undo\b/.test(rest)) return null;
-    const repo = command.slice(pr.index, from + rest.length).match(/\s(?:-R|--repo)[\s=]["']?([\w.-]+\/[\w.-]+)/)?.[1];
-    const name = rest.replace(/\s(?:-R|--repo)[\s=]\S+/, '').replace(/\s\d*[<>]+\s*\S*/g, ' ').match(new RegExp(`^\\s+(?!-)${WORD}`));
-    const named = word(name), url = named?.match(/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
-    if (named && !literal(named)) return null;
-    return { index: pr.index, number: url?.[2] ?? named, repo: url?.[1] ?? repo };
+  const callAt = (index, from) => { const end = whole.slice(from).search(/[;&|)]|(?<!\\)\n/); return [index, end < 0 ? undefined : from + end]; };
+  const found = [];
+  for (const m of plain.matchAll(new RegExp(String.raw`${STARTS}(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+ready\b`, 'g'))) {
+    const from = m.index + m[0].length, [, end] = callAt(m.index, from), rest = command.slice(from, end);
+    if (/\s(?:--undo|--help|-h)\b/.test(rest)) continue;
+    const repo = command.slice(m.index, end).match(/\s(?:-R|--repo)[\s=]["']?(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)/)?.[1];
+    const named = word(rest.replace(/\s(?:-R|--repo)[\s=]\S+/, '').replace(/\s\d*[<>]+\s*\S*/g, ' ').match(new RegExp(`^\\s+(?!-)${WORD}`)));
+    const url = named?.match(/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/);
+    if (!named || literal(named)) found.push({ index: m.index, number: url?.[2] ?? named, repo: url?.[1] ?? repo });
   }
+  const path = String.raw`\/?repos\/([^\s"'/]+\/[^\s"'/]+|\$\{?\w+\}?)\/pulls\/(\d+)\/ccr\/ready_for_review`;
   for (const m of plain.matchAll(API)) {
-    const end = whole.slice(m.index + m[0].length).search(/[;&|]|(?<!\\)\n/);
-    const call = command.slice(m.index, end < 0 ? undefined : m.index + m[0].length + end);
-    const rest = call.match(/repos\/([\w.{}-]+\/[\w.{}-]+)\/pulls\/(\d+)\/ccr\/ready_for_review/);
-    if (rest) return { index: m.index, number: rest[2], repo: rest[1] };
-    if (/\sgraphql\b/.test(call) && /\bmarkPullRequestReadyForReview\b/.test(call)) return { index: m.index };
+    const span = callAt(m.index, m.index + m[0].length), call = command.slice(...span);
+    const bare = plain.slice(...span).match(new RegExp(String.raw`\s()${path}(?=\s|$)`)) ?? call.match(new RegExp(String.raw`\s(["'])${path}\1(?=\s|$)`));
+    if (bare) found.push({ index: m.index, number: bare[3], repo: bare[2] });
+    else if (/\sgraphql\b/.test(plain.slice(...span)) && /\bmarkPullRequestReadyForReview\b/.test(command.slice(m.index))) found.push({ index: m.index, id: command.slice(m.index).match(/\bPR_\w+/)?.[0] });
   }
-  return null;
+  return found;
+}
+
+// The body a command gives a PR it opens; undefined where only the shell knows it.
+function givenBody(command, call, text) {
+  if (text !== null) return text;
+  const here = [...command.matchAll(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2\b/g)].map(m => m[3]).find(doc => CLOSES.test(doc));
+  if (here !== undefined) return here;
+  const m = call.match(/\s(?:--body[ =]|-b ?|(?:-f|-F|--field|--raw-field)[ =]body=)(?:"((?:\\[^]|[^"\\])*)"|'([^']*)')/) ??
+    call.match(/\s(?:-f|-F|--field|--raw-field)[ =](?:"body=((?:\\[^]|[^"\\])*)"|'body=([^']*)')/);
+  if (!m || (m[1] && /(?<!\\)[$`]/.test(m[1]))) return undefined;
+  return m[2] ?? m[1].replace(/\\(["$`\\])/g, '$1');
 }
 
 const FIELD = `(?:-f|-F|--field|--raw-field)[ =]["']?`;
@@ -280,8 +315,7 @@ const movedTo = (before, cwd) => {
 function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) {
   if (tool === 'Bash') {
     const command = input.command ?? '';
-    const ready = readying(command);
-    if (ready) checkProof(existingDir(movedTo(command.slice(0, ready.index), cwd)), ready);
+    for (const ready of readying(command)) checkProof(existingDir(movedTo(command.slice(0, ready.index), cwd)), ready);
     const pr = creation(command);
     if (!pr) return;
     const before = command.slice(0, pr.index);
@@ -298,15 +332,18 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
     const shown = name => (pr.api && unread ? command.match(new RegExp(`"${name}"\\s*:\\s*"([^"]+)"`))?.[1] : undefined);
     const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`) ?? shown(name)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
     checkSize(body, existingDir(dir), { base: literal(base), head: literal(head), commits: staging(before) });
-    const draft = pr.api ? sent.draft === true || new RegExp(`\\s${FIELD}draft=["']?true\\b`).test(pr.call) : /\s(?:--draft(?!=false)|-[a-zA-Z]*d[a-zA-Z]*)(?=\s|$)/.test(pr.plain);
-    if (!draft && !unread) checkProof(existingDir(dir), { body });
+    const given = givenBody(command, pr.call, pr.api ? sent.body ?? null : text);
+    const json = pr.api && given ? readJson(given) : {}; // `--input -` with its here-document
+    const draft = pr.api ? (sent.draft ?? json.draft) === true || new RegExp(`\\s${FIELD}draft=["']?true\\b`).test(pr.call) : /\s(?:--draft(?!=false)|-[a-zA-Z]*d[a-zA-Z]*)(?=[\s)="'`]|$)/.test(pr.plain);
+    const target = pr.api ? pr.call.match(/repos\/([\w.-]+\/[\w.-]+)\/pulls/)?.[1] : pr.call.match(/\s(?:-R|--repo)[\s=]["']?([\w.-]+\/[\w.-]+)/)?.[1];
+    if (!draft && given !== undefined) checkProof(existingDir(dir), { body: json.body ?? given, repo: target });
   } else if (tool?.endsWith('update_pull_request')) {
     const { owner, repo, body } = input;
-    if (input.draft === false) checkProof(cwd, { body, number: String(input.pullNumber ?? input.pull_number ?? ''), ...(owner && repo ? { repo: `${owner}/${repo}` } : {}) });
+    if (input.draft === false) checkProof(cwd, { body, number: String(input.pullNumber ?? input.pull_number ?? ''), repo: owner && repo && `${owner}/${repo}` });
   } else if (tool?.endsWith('create_pull_request')) {
     checkPullRequest(input.body ?? '', cwd);
     checkSize(input.body ?? '', cwd, { base: input.base, head: input.head });
-    if (input.draft !== true) checkProof(cwd, { body: input.body ?? '' });
+    if (input.draft !== true) checkProof(cwd, { body: input.body ?? '', repo: input.owner && input.repo && `${input.owner}/${input.repo}` });
   } else {
     const path = input.file_path ?? input.notebook_path;
     if (path) checkEdit(resolve(cwd, path));
