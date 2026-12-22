@@ -22,6 +22,7 @@ function scratch(t, state = {}, { gated = true, limits = '' } = {}) {
 const a = process.argv.slice(2), s = ${JSON.stringify(s)};
 if (a[0] === 'project' && s.cardFails) process.exit(1);
 else if (a[0] === 'project') require('fs').appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n');
+else if (a[0] === 'repo' && s.noGraphql) process.exit(1);
 else if (a[0] === 'repo') console.log(s.board);
 else if (s.fails || (a[0] === 'pr' && !s.pr)) process.exit(1);
 else if (a[0] === 'pr') console.log(s.pr);
@@ -206,4 +207,52 @@ test('`start` reads a limit written with spaces and warns about a line that sets
   const s = scratch(t, {}, { limits: 'max_open_prs=four\n' }).start('12');
   assert.equal(s.status, 0);
   assert.match(s.stderr, /max_open_prs=four/);
+});
+
+test('a REST call with headers, or a head only the shell knows, is held to the size limit', t => {
+  const s = changed(t, 11), fields = '-f title=t -f base=main -f body="Closes #3"';
+  for (const refused of [
+    `gh api repos/o/r/pulls -H "Accept: application/vnd.github+json" -f head=work ${fields}`,
+    `gh api --method POST -H "Accept: x" /repos/o/r/pulls -f head=work ${fields}`,
+    `gh api "repos/$REPO/pulls" -f head="$(git branch --show-current)" ${fields}`,
+    `gh api repos/$REPO/pulls -f head=$BRANCH ${fields}`,
+    'gh pr create --head "$(git branch --show-current)" --body "Closes #3"',
+    'gh pr create --body "Closes #3" && curl -H "X: y" z',
+    'git checkout -b feat && gh pr create --head feat --body "Closes #3"',
+  ]) assert.equal(s.pr(refused), 2, refused);
+});
+
+test('a REST body from --input or the shell is read where it can be, and never refused where it cannot', t => {
+  const s = changed(t, 11), json = (name, value) => writeFileSync(join(s.repo, name), JSON.stringify(value));
+  json('big.json', { body: 'Closes #3', head: 'work', base: 'main' });
+  json('why.json', { body: 'Closes #3\n\nSize: generated', head: 'work', base: 'main' });
+  json('none.json', { body: 'none' });
+  s.git('update-ref', 'refs/remotes/origin/stack', 'HEAD');
+  json('stack.json', { body: 'Closes #3', head: 'work', base: 'stack' });
+  writeFileSync(join(s.repo, 'why.md'), 'Closes #3\nSize: generated\n');
+  const post = 'gh api repos/o/r/pulls';
+  for (const [command, status] of [['--input big.json', 2], ['--input none.json', 2], ['--input why.json', 0], ['--input stack.json', 0],
+    ['-f title=t -F "body=@why.md"', 0], ['-f title=t -f body="$(cat body.md)"', 0], ['-f title=t -f body=$BODY', 0], ['--input -', 0]]) {
+    assert.equal(s.pr(`${post} ${command}`), status, command);
+  }
+});
+
+test('a REST call that only quotes one that opens a PR is left alone', t => {
+  assert.equal(scratch(t).pr('gh api repos/o/r/issues/5/comments -f body="use gh api repos/o/r/pulls -f title=x"'), 0);
+});
+
+test('only what the command commits counts', t => {
+  const s = changed(t, 11, { committed: false }); // a.txt: 11 lines, untracked
+  writeFileSync(join(s.repo, 'b.txt'), 'x\n');
+  const pr = '&& git push && gh pr create --body "Closes #3"';
+  assert.equal(s.pr(`git add b.txt && git commit -m x ${pr}`), 0);
+  assert.equal(s.pr(`git add a.txt "b.txt" && git commit -m "a message" ${pr}`), 2);
+  assert.equal(s.pr(`git commit -am x ${pr}`), 0);
+  s.git('add', 'a.txt');
+  assert.equal(s.pr(`git commit -m x ${pr}`), 2);
+});
+
+test('`start` says so where `gh` cannot read the board', t => {
+  assert.match(scratch(t, { noGraphql: true }).start('12').stderr, /card of #12 was not moved/);
+  assert.equal(scratch(t, { board: '' }).start('12').stderr, '');
 });

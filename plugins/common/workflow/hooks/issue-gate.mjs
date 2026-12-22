@@ -27,7 +27,7 @@ const defaultBranch = dir => attempt('git', ['rev-parse', '--abbrev-ref', 'origi
 const board = cwd => {
   const out = attempt('gh', ['repo', 'view', '--json', 'projectsV2', '--jq',
     '.projectsV2.Nodes[0]|select(.)|"\\(.number) \\(.resourcePath|split("/")[2])"'], cwd);
-  return out ? out.split(' ') : null;
+  return out ? out.split(' ') : out; // '' without a board, null where `gh` couldn't tell
 };
 const START = `node "${fileURLToPath(import.meta.url)}" start <N>`;
 const HOW = 'Find the issue for this work, or file it (`spec` form, under its epic), then on your work branch run: ' + START;
@@ -61,7 +61,7 @@ function start(number) {
   const lines = root && limit(root, 'max_changed_lines');
   if (lines) console.log(`Plan its PR under ${lines} changed lines, tests and generated files included; if it would pass that, split the issue now (\`spec\`).`);
   if (!issue) console.error(`issue-gate: gh could not read #${number}; check the issue and its card yourself.`);
-  else if (found && !card) console.error(`issue-gate: the card of #${number} was not moved; add it to the board yourself.`);
+  else if (found === null || (found && !card)) console.error(`issue-gate: the card of #${number} was not moved; add it to the board yourself.`);
 }
 
 // Finish before starting: every open PR drifts from the default branch while another one merges.
@@ -77,24 +77,25 @@ function checkOpenPullRequests(root, branch) {
     'If each has a session, stop here and say that this issue waits for one to merge.');
 }
 
-// The lines a PR changes against its base; null when they can't be known. `commits` says that the command commits first.
-function changedLines(dir, { base, head, commits }) {
+// The lines a PR changes against its base; null when they can't be known. `commits` lists the `git add`s, as argument lists,
+// of a command that commits first; a head not found here is a branch the same command creates.
+function changedLines(dir, { base, head, commits = null }) {
   const exists = ref => ref && attempt('git', ['rev-parse', '-q', '--verify', `${ref}^{commit}`], dir) !== null;
   const from = (base ? [base] : [defaultBranch(dir), 'main', 'master']).filter(Boolean).map(name => `origin/${name}`).find(exists);
   const branch = head?.replace(/^[^:]*:/, '');
-  const other = branch && branch !== attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], dir);
-  const to = other ? [branch, `origin/${branch}`].find(exists) : 'HEAD';
-  const fork = from && to && attempt('git', ['merge-base', from, to], dir);
+  const other = branch && branch !== attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], dir) && [branch, `origin/${branch}`].find(exists);
+  const to = other || 'HEAD';
+  const fork = from && attempt('git', ['merge-base', from, to], dir);
   if (!fork) return null;
   const count = stat => [...(stat ?? '').matchAll(/(\d+) (?:insertion|deletion)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
   if (other || !commits) return count(attempt('git', ['diff', '--shortstat', fork, to], dir));
-  // What is about to be committed, new files included, staged in a copy of the index.
+  // What is about to be committed, staged in a copy of the index.
   const scratch = mkdtempSync(join(tmpdir(), 'issue-gate-'));
   try {
-    const root = run('git', ['rev-parse', '--show-toplevel'], dir), index = resolve(dir, run('git', ['rev-parse', '--git-path', 'index'], dir));
+    const index = resolve(dir, run('git', ['rev-parse', '--git-path', 'index'], dir));
     if (existsSync(index)) copyFileSync(index, join(scratch, 'index'));
-    const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') } });
-    git(['add', '-A']);
+    const git = args => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') } });
+    for (const args of commits) { try { git(['add', ...args]); } catch { /* a path only the shell knows: not counted */ } }
     return count(git(['diff', '--cached', '--shortstat', fork]));
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
@@ -147,41 +148,58 @@ const unquoted = command => command
 const STARTS = String.raw`(?:^|[;&|(\n]|\bthen\b|\bdo\b|\belse\b|\btimeout\s+\S+)\s*(?:\w+=\S*\s+)*gh\s+`;
 const CREATE = new RegExp(String.raw`${STARTS}(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+(?:create|new)\b`);
 const API = new RegExp(String.raw`${STARTS}api\b`, 'g');
-const WORD = `(?:"([^"]*)"|'([^']*)'|([^\\s;&|)]+))`;
+const WORD = `(?:"([^"]*)"|'([^']*)'|([^\\s;&|)"']+))`;
 const word = m => m && (m[1] ?? m[2] ?? m[3]);
 
-// Where the command opens a PR, with `gh pr create` or through REST, as a cloud session must.
+// Where the command opens a PR, with `gh pr create` or through REST, as a cloud session must, and that call's own text.
 function creation(command) {
-  const plain = unquoted(command), pr = plain.match(CREATE);
-  if (pr) return pr.index;
-  for (const { index, 0: { length } } of plain.matchAll(API)) {
-    const end = plain.slice(index + length).search(/[;&|]|(?<!\\)\n/);
-    const call = command.slice(index, end < 0 ? undefined : index + length + end);
-    if (/[\s"']\/?repos\/[^\s"'/]+\/[^\s"'/]+\/pulls(?=["'\s]|$)/.test(call) && /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(call) &&
-      !/(?:-X|--method)[ =]?GET\b/.test(call)) return index;
-  }
-  return -1;
+  const plain = unquoted(command);
+  const at = (index, from, api) => {
+    const end = plain.slice(from).search(/[;&|]|(?<!\\)\n/), to = end < 0 ? undefined : from + end;
+    return { index, api, call: command.slice(index, to), plain: plain.slice(index, to) };
+  };
+  const pr = plain.match(CREATE);
+  if (pr) return at(pr.index, pr.index + pr[0].length, false);
+  const path = String.raw`\/?repos\/(?:[^\s"'/]+\/[^\s"'/]+|\$\{?\w+\}?)\/pulls`;
+  return [...plain.matchAll(API)].map(m => at(m.index, m.index + m[0].length, true)).find(found =>
+    (new RegExp(String.raw`\s${path}(?=\s|$)`).test(found.plain) || new RegExp(String.raw`\s(["'])${path}\1(?=\s|$)`).test(found.call)) &&
+    /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(found.plain) && !/(?:-X|--method)[ =]?GET\b/.test(found.plain));
+}
+
+const FIELD = `(?:-f|-F|--field|--raw-field)[ =]["']?`;
+const readJson = text => { try { return JSON.parse(text) ?? {}; } catch { return {}; } };
+// What only the shell knows is no name.
+const literal = name => (name && !/[$`]/.test(name) ? name : undefined);
+// The `git add`s of a command that commits, `commit -a` as the add it stands for; null when it commits nothing.
+function staging(before) {
+  const plain = unquoted(before), calls = [...plain.matchAll(/\bgit\s+(add|commit)\b([^;&|\n]*)/g)];
+  if (!calls.some(m => m[1] === 'commit')) return null;
+  return calls.flatMap(m => {
+    if (m[1] === 'commit') return /\s(?:-[a-z]*a[a-z]*|--all)(?=\s|$)/.test(m[2]) ? [['-u']] : [];
+    const start = m.index + m[0].length - m[2].length;
+    return [[...before.slice(start, start + m[2].length).matchAll(new RegExp(WORD, 'g'))].map(word)];
+  });
 }
 
 function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) {
   if (tool === 'Bash') {
     const command = input.command ?? '';
-    const at = creation(command);
-    if (at < 0) return;
-    const before = command.slice(0, at), call = command.slice(at);
+    const pr = creation(command);
+    if (!pr) return;
+    const before = command.slice(0, pr.index);
     const moved = [...before.matchAll(new RegExp(`(?:^|[;&\\n])\\s*cd\\s+${WORD}`, 'g'))].at(-1);
     const dir = moved ? resolve(cwd, word(moved)) : cwd;
-    const option = names => word(call.match(new RegExp(`\\s(?:${names})${WORD}`)));
-    const file = option('--body-file[ =]|-F (?!\\w+=)|(?:-F|--field)[ =]body=@');
+    const option = (names, text = pr.call) => word(text.match(new RegExp(`\\s(?:${names})${WORD}`)));
+    const file = pr.api ? option(`--input[ =]|${FIELD}body=@`) : option('--body-file[ =]|-F[ =]?', command.slice(pr.index));
     const text = file && file !== '-' ? attempt('cat', [resolve(dir, file)]) : null;
-    const body = `${command}\n${text ?? ''}`, unread = Boolean(file && file !== '-' && text === null);
+    const body = `${command}\n${text ?? ''}`;
+    // A body the shell puts together, or a file this command still writes, can't be read here, but its text may stand in the command.
+    const unread = Boolean(file && text === null && (pr.api || file !== '-')) || (pr.api && new RegExp(`\\s${FIELD}body=["']?[$\`]`).test(pr.call));
     checkPullRequest(body, existingDir(dir), unread);
-    // A body file the same command writes isn't there yet, but its text is in the command.
-    if (!unread || CLOSES.test(command)) {
-      const field = '(?:-f|-F|--field|--raw-field)[ =]';
-      checkSize(body, existingDir(dir), { base: option(`--base[ =]|-B |${field}base=`), head: option(`--head[ =]|-H |${field}head=`),
-        commits: /\bgit\b[^;&|\n]*\scommit\b/.test(unquoted(before)) });
-    }
+    if (unread && !CLOSES.test(command)) return;
+    const sent = pr.api && text ? readJson(text) : {};
+    const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
+    checkSize(body, existingDir(dir), { base: literal(base), head: literal(head), commits: staging(before) });
   } else if (tool?.endsWith('create_pull_request')) {
     checkPullRequest(input.body ?? '', cwd);
     checkSize(input.body ?? '', cwd, { base: input.base, head: input.head });
