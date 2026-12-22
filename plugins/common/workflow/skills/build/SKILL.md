@@ -12,7 +12,7 @@ Goal: each issue lands as one right-sized PR, every criterion running in product
 
 **No work starts without an issue on the board.** Any change, however it arises, first gets its issue (`spec` form, under its epic or parent story): find or file it before the first edit. Where `.agents/issue-gate` is committed, record the issue for the branch with the command the gate prints; edits are refused until then. That file may also limit open PRs and a PR's changed lines; the gate names a limit it holds you to.
 
-Finish the open PR nearest to merging first, within any `AGENTS.md` open-PR limit; leave another session's PR to it, but review a head with no verdict. [Priority](../spec/references/epics.md#priority) orders the rest.
+Finish the open PR nearest to merging first, within any `AGENTS.md` open-PR limit; leave another session's PR to it, but review a head with no verdict. A PR handed back unfinished (the gate names it) has no session: continue it on its own branch, never in a second PR. [Priority](../spec/references/epics.md#priority) orders the rest.
 
 Read the issue and its code. Reuse each unit a criterion needs, lifted to a shared home first: copies cause rework. Each plan step names its criterion, paths, tests. **Prove each platform assumption first:** what the plan expects of a host, CI service or API (an event, a permission, a name, which run counts) gets the smallest real run that could show it false, before anything is built on it; documentation and memory are not proof.
 

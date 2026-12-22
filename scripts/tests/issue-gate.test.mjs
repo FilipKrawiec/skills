@@ -32,6 +32,7 @@ else if (a[0] === 'api' && (a[3]?.includes('{body}') || a[3]?.startsWith('.body'
   if (body !== undefined) console.log(kind === 'issues' ? body : JSON.stringify({ body }));
 }
 else if (a[0] === 'api' && /pulls/.test(a[1])) s.open ? console.log(JSON.stringify(s.open)) : process.exit(1);
+else if (a[0] === 'api' && a.some(arg => /\\/comments/.test(arg))) console.log((s.comments?.[a.join(' ').match(/issues\\/(\\d+)/)[1]] ?? []).join('\\n'));
 else if (a[0] === 'api') console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', labels: s.labels ?? [] }));
 else if (s.noGraphql) process.exit(1);
 else console.log(JSON.stringify({ projectItems: s.items }));
@@ -389,4 +390,31 @@ test('another repository is not held to this one\'s setting, nor its issue read 
   const far = proving(t, proof({ rows: ROW }).replace('Closes #3', 'Closes other/repo#3'));
   far.git('remote', 'add', 'origin', 'git@github.com:o/r.git');
   assert.equal(far.pr('gh pr ready 5'), 0);
+});
+
+test('`start` refuses an issue whose PR is open on another branch, and goes on from that branch', t => {
+  const pr = { ...open(5), ref: 'theirs', body: 'Closes #12\n' };
+  const s = scratch(t, { open: [pr] });
+  const refused = s.start('12');
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /#5 is already open for #12.*theirs/);
+  assert.equal(s.edit(), 2);
+  assert.equal(scratch(t, { open: [pr], labels: ['type:bug'] }).start('12').status, 2);
+  s.git('checkout', '-q', '-b', 'theirs');
+  assert.equal(s.start('12').status, 0);
+  assert.equal(scratch(t, { open: [{ ...pr, body: 'Closes #123, part of #12' }] }).start('12').status, 0);
+});
+
+test('`start` names a PR handed back at its present head, except to a bug, and still starts', t => {
+  const pr = { ...open(5), sha: 'abc', body: 'Closes #9' };
+  const comments = { 5: ['A comment', '<!-- some-queue:unfixed head=abc -->'] };
+  const named = scratch(t, { open: [pr], comments }).start('12');
+  assert.equal(named.status, 0);
+  assert.match(named.stdout, /Handed back unfinished.*#5/);
+  const quiet = state => assert.doesNotMatch(scratch(t, { open: [pr], comments, ...state }).start('12').stdout, /Handed back/);
+  quiet({ open: [{ ...pr, sha: 'def' }] }); // pushed to since
+  quiet({ open: [{ ...pr, draft: true }] });
+  quiet({ open: [{ ...pr, labels: ['lane:owner'] }] });
+  quiet({ comments: {} });
+  quiet({ labels: ['type:bug'] });
 });
