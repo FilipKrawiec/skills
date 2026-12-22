@@ -62,16 +62,17 @@ function start(number) {
       `Where you can't push to that branch, build on its commits in yours, close #${started.number} and run this again.`);
   }
   // A prototype (`prototype`, on `proto/<slug>`) opens no PR, so it waits for none.
-  const feature = issue && !issue.labels.includes('type:bug') && !branch.startsWith('proto/');
+  const prototype = branch.startsWith('proto/');
+  const feature = issue && !issue.labels.includes('type:bug') && !prototype;
   if (feature) checkOpenPullRequests(root, others);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);
   const found = issue && board(cwd);
   const card = found && ['item-add', 'item-edit'].every(verb => attempt('gh', ['project', verb, found[0], '--owner', found[1],
     '--url', issue.url, ...(verb === 'item-edit' ? ['--field', 'Status', '--value', 'In progress'] : [])], cwd) !== null);
   console.log(`${branch}: issue #${number}${card ? ', card In progress' : ''}`);
-  const lines = root && limit(root, 'max_changed_lines');
+  const lines = root && !prototype && limit(root, 'max_changed_lines');
   if (lines) console.log(`Plan its PR under ${lines} changed lines, tests and generated files included; if it would pass that, split the issue now (\`spec\`).`);
-  if (root && limit(root, 'require_proof')) console.log('Its PR leaves draft only with a `## Proof` section in its body (`build`, Hand over): plan the test of each criterion, and what else reads what you change, now.');
+  if (root && !prototype && limit(root, 'require_proof')) console.log('Its PR leaves draft only with a `## Proof` section in its body (`build`, Hand over): plan the test of each criterion, and what else reads what you change, now.');
   const returned = feature ? others.filter(pr => handedBack(root, pr)) : [];
   if (returned.length) {
     console.log(`Handed back unfinished, with no session on it: ${returned.map(pr => `#${pr.number} (branch ${pr.ref})`).join(', ')}. ` +
