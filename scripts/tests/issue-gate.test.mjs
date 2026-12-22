@@ -8,14 +8,14 @@ import { join, resolve } from 'node:path';
 const GATE = resolve('plugins/common/workflow/hooks/issue-gate.mjs');
 
 // A gated repository on branch `work`, and a `gh` answering from `state`, logging its project calls.
-function scratch(t, state = {}, { gated = true } = {}) {
+function scratch(t, state = {}, { gated = true, limits = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'issue-gate-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, 'repo'), bin = join(dir, 'bin'), log = join(dir, 'log');
   mkdirSync(join(repo, '.agents'), { recursive: true }); mkdirSync(bin); writeFileSync(log, '');
   const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'work');
-  if (gated) writeFileSync(join(repo, '.agents/issue-gate'), '');
+  if (gated) writeFileSync(join(repo, '.agents/issue-gate'), limits);
   writeFileSync(join(repo, '.gitignore'), 'ignored.txt\n');
   const s = { state: 'OPEN', board: '7 o', items: [{}], ...state };
   writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
@@ -25,7 +25,8 @@ else if (a[0] === 'project') require('fs').appendFileSync(${JSON.stringify(log)}
 else if (a[0] === 'repo') console.log(s.board);
 else if (s.fails || (a[0] === 'pr' && !s.pr)) process.exit(1);
 else if (a[0] === 'pr') console.log(s.pr);
-else console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', projectItems: s.items }));
+else if (a[0] === 'api') s.open ? console.log(JSON.stringify(s.open)) : process.exit(1);
+else console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', projectItems: s.items, labels: s.labels ?? [] }));
 `);
   chmodSync(join(bin, 'gh'), 0o755);
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
@@ -104,4 +105,55 @@ test('the command is read as the shell would run it', t => {
     'gh pr create --body "Closes https://github.com/o/r/issues/3"']) {
     assert.equal(s.pr(allowed), 0, allowed);
   }
+});
+
+const open = (number, ref = `b${number}`, labels = []) => ({ number, ref, labels });
+
+test('at max_open_prs `start` refuses new work and names the open PRs, and records nothing', t => {
+  const s = scratch(t, { open: [open(1), open(2)] }, { limits: 'max_open_prs=2\n' });
+  const refused = s.start('12');
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /2 PRs are open and this project's limit is 2: #1, #2/);
+  assert.equal(s.edit(), 2);
+  assert.equal(s.log(), '');
+});
+
+test('a bug, the PR of this branch, PRs that wait for the owner, an unreadable list and no limit all let `start` through', t => {
+  const limits = 'max_open_prs=2\n', full = [open(1), open(2)];
+  for (const [state, options] of [
+    [{ open: full, labels: [{ name: 'type:bug' }] }, { limits }],
+    [{ open: [open(1), open(2, 'work')] }, { limits }],
+    [{ open: [open(1), open(2, 'x', ['lane:owner']), open(3, 'y', ['review:hold'])] }, { limits }],
+    [{}, { limits }],
+    [{ open: full }, {}],
+  ]) assert.equal(scratch(t, state, options).start('12').status, 0, JSON.stringify([state, options]));
+});
+
+// The branch adds `lines` lines to what origin/main holds.
+function changed(t, lines, limits = 'max_open_prs=4\nmax_changed_lines=10\n') {
+  const s = scratch(t, {}, { limits });
+  const commit = m => s.git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qam', m);
+  s.git('add', '-A'); commit('base');
+  s.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  s.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  writeFileSync(join(s.repo, 'a.txt'), 'x\n'.repeat(lines));
+  s.git('add', '-A'); commit('work');
+  return s;
+}
+
+test('a PR over max_changed_lines is refused unless its body says why it cannot be split', t => {
+  const big = changed(t, 11);
+  const refused = big.hook('Bash', { command: 'gh pr create --body "Closes #3"' });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /changes 11 lines and this project's limit is 10/);
+  assert.equal(big.hook('mcp__github__create_pull_request', { body: 'Closes #3' }).status, 2);
+  assert.equal(big.pr('gh pr create --body "Closes #3\n\nSize: one generated file"'), 0);
+  assert.equal(big.pr('gh pr create --body "Closes #3\nSize:"'), 2);
+  assert.equal(big.pr('gh pr create --body-file "$B"'), 0);
+  assert.equal(changed(t, 10).pr('gh pr create --body "Closes #3"'), 0);
+  assert.equal(changed(t, 11, '').pr('gh pr create --body "Closes #3"'), 0);
+});
+
+test('`start` names the size limit while the work can still be split', t => {
+  assert.match(scratch(t, {}, { limits: 'max_changed_lines=1500\n' }).start('12').stdout, /under 1500 changed lines/);
 });
