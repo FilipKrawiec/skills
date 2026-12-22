@@ -10,7 +10,7 @@ Goal: each issue lands as one right-sized PR, every criterion running in product
 
 ## 1. Plan
 
-**No work starts without an issue on the board.** Any change, however it arises, first gets its issue (`spec` form, under its epic or parent story): find or file it before the first edit. Where `.agents/issue-gate` is committed, record the issue for the branch with the command the gate prints; edits are refused until then.
+**No work starts without an issue on the board.** Any change, however it arises, first gets its issue (`spec` form, under its epic or parent story): find or file it before the first edit. Where `.agents/issue-gate` is committed, record the issue for the branch with the command the gate prints; edits are refused until then. That file may also limit open PRs and a PR's changed lines; the gate names a limit it holds you to.
 
 Finish the open PR nearest to merging first, within any `AGENTS.md` open-PR limit; leave another session's PR to it, but review a head with no verdict. [Priority](../spec/references/epics.md#priority) orders the rest.
 
