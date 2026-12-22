@@ -12,9 +12,9 @@
 # merges it: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass. QUEUE_OWNS_REVIEW=1 (off by default) is for a project whose merge queue reviews and verifies a PR itself, in its turn: the loop marks each slice's PR ready once it is pushed (labelled OWNER_LABEL first where the merge is the owner's) and goes on, with no check wait, reviewer or fix round of its own; a slice whose blocker has not merged is not started, and the run reports it as not delivered.
 # REVIEW_CMD (the review command in the project's AGENTS.md; off when empty) replaces the reviewer session: run with the PR number, under its own time limit, it posts the same verdict comment; only with exit 0 does an approval count. Each session releases what it started: before and after each session, even one that failed or hit its cap, the loop lists running resources (RESOURCES_CMD, one `<kind> <id>` per line; by default booted or booting iOS simulators and Android emulators, from xcrun and a running adb server) and stops each new one with RELEASE_CMD (run with kind and id as $1 and $2; by default simctl shutdown, adb emu kill), logging it. The diff is machine-wide: one started meanwhile by anyone is stopped too, so containers, often the owner's own, are left to a project's RESOURCES_CMD. REVIEW_CMD runs are covered too. RESOURCES_CMD=: turns this off.
 export AGENT_CMD := env('AGENT_CMD', 'claude -p')
-export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --max-budget-usd 5 --output-format json')
-export REVIEWER_ARGS := env('REVIEWER_ARGS', env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --max-budget-usd 3 --output-format json'))
-export REVIEWER_ARGS_STRONG := env('REVIEWER_ARGS_STRONG', env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --max-budget-usd 6 --output-format json'))
+export IMPLEMENTER_ARGS := env('IMPLEMENTER_ARGS', '--model sonnet --effort medium --output-format json')
+export REVIEWER_ARGS := env('REVIEWER_ARGS', env('REVIEWER_ARGS_SONNET', '--model sonnet --effort medium --output-format json'))
+export REVIEWER_ARGS_STRONG := env('REVIEWER_ARGS_STRONG', env('REVIEWER_ARGS_OPUS', '--model opus --effort medium --output-format json'))
 export VERIFY_CMD := env('VERIFY_CMD', '')
 export VERIFY_CHECK := env('VERIFY_CHECK', 'verify')
 export FIX_CMD := env('FIX_CMD', '')
