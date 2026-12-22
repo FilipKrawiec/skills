@@ -2,8 +2,12 @@
 // Issue gate, on in a repository that commits `.agents/issue-gate`: no file edit on a branch with no issue, and no PR whose body closes none.
 //   hook (PreToolUse, JSON on stdin)   exit 2 refuses the call, with the reason on stderr
 //   issue-gate.mjs start <N>           checks issue N is open, puts its card In progress and records it for the branch
+// The marker file may set the project's limits, one per line, each off when absent:
+//   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue; those that wait for the owner don't count
+//   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,10 +18,16 @@ const gatedRoot = dir => {
   const root = attempt('git', ['rev-parse', '--show-toplevel'], dir);
   return root && existsSync(join(root, '.agents/issue-gate')) ? root : null;
 };
+const LIMITS = ['max_open_prs', 'max_changed_lines'];
+const settings = root => readFileSync(join(root, '.agents/issue-gate'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'))
+  .map(line => ({ line, name: line.split('=')[0].trim(), value: line.match(/=\s*(\d+)$/)?.[1] }));
+const limit = (root, name) => Number(settings(root).find(setting => setting.name === name)?.value ?? 0);
+const WAITS_FOR_OWNER = ['lane:owner', 'review:hold'];
+const defaultBranch = dir => attempt('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], dir)?.replace(/^origin\//, '');
 const board = cwd => {
   const out = attempt('gh', ['repo', 'view', '--json', 'projectsV2', '--jq',
     '.projectsV2.Nodes[0]|select(.)|"\\(.number) \\(.resourcePath|split("/")[2])"'], cwd);
-  return out ? out.split(' ') : null;
+  return out ? out.split(' ') : out; // '' without a board, null where `gh` couldn't tell
 };
 const START = `node "${fileURLToPath(import.meta.url)}" start <N>`;
 const HOW = 'Find the issue for this work, or file it (`spec` form, under its epic), then on your work branch run: ' + START;
@@ -30,20 +40,74 @@ function start(number) {
   if (!/^\d+$/.test(number ?? '')) refuse(`usage: ${START}`);
   const branch = attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], cwd);
   if (!branch) refuse('HEAD is detached: create a work branch first.');
-  const def = attempt('git', ['rev-parse', '--abbrev-ref', 'origin/HEAD'], cwd)?.replace(/^origin\//, '');
+  const def = defaultBranch(cwd);
   if (branch === def || (!def && /^(main|master)$/.test(branch))) refuse(`${branch} is the default branch: create a work branch first.`);
   // A `gh` that cannot answer never blocks the work; what it does answer is held to.
-  const out = attempt('gh', ['issue', 'view', number, '--json', 'state,url'], cwd);
+  // REST, because a cloud session's `gh` is refused GraphQL.
+  const out = attempt('gh', ['api', `repos/{owner}/{repo}/issues/${number}`, '--jq', '{state,url:.html_url,labels:[.labels[].name]}'], cwd);
   const issue = out ? JSON.parse(out) : null;
   if (issue && !issue.url.includes('/issues/')) refuse(`#${number} is a pull request, not an issue.`);
-  if (issue && issue.state !== 'OPEN') refuse(`#${number} is ${issue.state.toLowerCase()}: work needs an open issue.`);
+  if (issue && issue.state !== 'open') refuse(`#${number} is ${issue.state.toLowerCase()}: work needs an open issue.`);
+  const root = gatedRoot(cwd);
+  for (const { line, name, value } of root ? settings(root) : []) {
+    if (!LIMITS.includes(name) || !value) console.error(`issue-gate: .agents/issue-gate sets nothing with '${line}': write <${LIMITS.join('|')}>=<number>.`);
+  }
+  if (root && issue && !issue.labels.includes('type:bug')) checkOpenPullRequests(root, branch);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);
   const found = issue && board(cwd);
   const card = found && ['item-add', 'item-edit'].every(verb => attempt('gh', ['project', verb, found[0], '--owner', found[1],
     '--url', issue.url, ...(verb === 'item-edit' ? ['--field', 'Status', '--value', 'In progress'] : [])], cwd) !== null);
   console.log(`${branch}: issue #${number}${card ? ', card In progress' : ''}`);
+  const lines = root && limit(root, 'max_changed_lines');
+  if (lines) console.log(`Plan its PR under ${lines} changed lines, tests and generated files included; if it would pass that, split the issue now (\`spec\`).`);
   if (!issue) console.error(`issue-gate: gh could not read #${number}; check the issue and its card yourself.`);
-  else if (found && !card) console.error(`issue-gate: the card of #${number} was not moved; add it to the board yourself.`);
+  else if (found === null || (found && !card)) console.error(`issue-gate: the card of #${number} was not moved; add it to the board yourself.`);
+}
+
+// Finish before starting: every open PR drifts from the default branch while another one merges.
+function checkOpenPullRequests(root, branch) {
+  const max = limit(root, 'max_open_prs');
+  const out = max && attempt('gh', ['api', 'repos/{owner}/{repo}/pulls?state=open&per_page=100', '--jq',
+    '[.[]|{number,ref:.head.ref,labels:[.labels[].name]}]'], root);
+  if (!out) return;
+  const open = JSON.parse(out).filter(pr => pr.ref !== branch && !pr.labels.some(label => WAITS_FOR_OWNER.includes(label)));
+  if (open.length < max) return;
+  refuse(`${open.length} PRs are open and this project's limit is ${max}: ${open.map(pr => `#${pr.number}`).join(', ')}. ` +
+    'Finish one that no other session is working on, the nearest to merging first, then start this issue. ' +
+    'If each has a session, stop here and say that this issue waits for one to merge.');
+}
+
+// The lines a PR changes against its base; null when they can't be known. `commits` lists the `git add`s, as argument lists,
+// of a command that commits first; a head not found here is a branch the same command creates.
+function changedLines(dir, { base, head, commits = null }) {
+  const exists = ref => ref && attempt('git', ['rev-parse', '-q', '--verify', `${ref}^{commit}`], dir) !== null;
+  const from = (base ? [base] : [defaultBranch(dir), 'main', 'master']).filter(Boolean).map(name => `origin/${name}`).find(exists);
+  const branch = head?.replace(/^[^:]*:/, '');
+  const other = branch && branch !== attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], dir) && [branch, `origin/${branch}`].find(exists);
+  const to = other || 'HEAD';
+  const fork = from && attempt('git', ['merge-base', from, to], dir);
+  if (!fork) return null;
+  const count = stat => [...(stat ?? '').matchAll(/(\d+) (?:insertion|deletion)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+  if (other || !commits) return count(attempt('git', ['diff', '--shortstat', fork, to], dir));
+  // What is about to be committed, staged in a copy of the index.
+  const scratch = mkdtempSync(join(tmpdir(), 'issue-gate-'));
+  try {
+    const index = resolve(dir, run('git', ['rev-parse', '--git-path', 'index'], dir));
+    if (existsSync(index)) copyFileSync(index, join(scratch, 'index'));
+    const git = args => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_INDEX_FILE: join(scratch, 'index') } });
+    for (const args of commits) { try { git(['add', ...args]); } catch { /* a path only the shell knows: not counted */ } }
+    return count(git(['diff', '--cached', '--shortstat', fork]));
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}
+
+function checkSize(body, dir, change) {
+  const root = gatedRoot(dir);
+  const max = root && limit(root, 'max_changed_lines');
+  if (!max || /(?:^|\\n)\W*Size[*_]*:[*_]*[ \t]*\w/m.test(body)) return;
+  const lines = changedLines(dir, change);
+  if (lines === null || lines <= max) return;
+  refuse(`This PR changes ${lines} lines and this project's limit is ${max}: large PRs fail more checks and take longer to merge. ` +
+    'Split it into PRs that each work on their own (`spec`), or, where that is impossible, add a line `Size: <why>` to its body.');
 }
 
 // A branch checked out afresh carries no record; its PR still names the issue.
@@ -63,9 +127,10 @@ function checkEdit(path) {
   }
 }
 
+const CLOSES = /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/|[\w.-]+\/[\w.-]+#|#)(\d+)/i;
 function checkPullRequest(body, cwd, unread = false) {
   if (!gatedRoot(cwd)) return;
-  const [, repo, number] = body.match(/\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s+(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/|[\w.-]+\/[\w.-]+#|#)(\d+)/i) ?? [];
+  const [, repo, number] = body.match(CLOSES) ?? [];
   if (!number) {
     if (unread) return;
     refuse('The PR body closes no issue: start it with `Closes #<N>` (for one part of an issue, file a sub-issue and close that). ' + HOW);
@@ -80,22 +145,74 @@ const blank = text => text.replace(/[^\n]/g, '_');
 const unquoted = command => command
   .replace(/(<<-?\s*(['"]?)(\w+)\2[^\n]*\n)([\s\S]*?)(\n\s*\3\b)/g, (_, open, q, tag, text, close) => open + blank(text) + close)
   .replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, m => (m[0] === '"' && m.includes('$(') ? m : m[0] + blank(m.slice(1, -1)) + m[0]));
-const CREATE = /(?:^|[;&|(\n]|\bthen\b|\bdo\b|\belse\b|\btimeout\s+\S+)\s*(?:\w+=\S*\s+)*gh\s+(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+(?:create|new)\b/;
-const WORD = `(?:"([^"]*)"|'([^']*)'|([^\\s;&|]+))`;
+// The same with every quoted text and here-document on one line, to find where a call ends.
+const flat = text => '_'.repeat(text.length);
+const joined = command => command
+  .replace(/(<<-?\s*(['"]?)(\w+)\2[^\n]*)(\n(?:[\s\S]*?\n)?\s*)(\3\b)/g, (_, open, q, tag, text, close) => open + flat(text) + close)
+  .replace(/\\\n/g, '__')
+  .replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, m => m[0] + flat(m.slice(1, -1)) + m[0]);
+const STARTS = String.raw`(?:^|[;&|(\n]|\bthen\b|\bdo\b|\belse\b|\btimeout\s+\S+)\s*(?:\w+=\S*\s+)*gh\s+`;
+const CREATE = new RegExp(String.raw`${STARTS}(?:(?:-R|--repo)[\s=]\S+\s+)?pr\s+(?:create|new)\b`);
+const API = new RegExp(String.raw`${STARTS}api\b`, 'g');
+const WORD = `(?:"([^"]*)"|'([^']*)'|([^\\s;&|)"']+))`;
 const word = m => m && (m[1] ?? m[2] ?? m[3]);
+
+// Where the command opens a PR, with `gh pr create` or through REST, as a cloud session must, and that call's own text.
+function creation(command) {
+  const plain = unquoted(command), whole = joined(command);
+  const at = (index, from, api) => {
+    // A call inside a quoted `$(…)` is blanked in `whole`.
+    const text = whole.slice(from - 2, from) === plain.slice(from - 2, from) ? whole : plain;
+    const end = text.slice(from).search(/[;&|]|(?<!\\)\n/), to = end < 0 ? undefined : from + end;
+    return { index, api, call: command.slice(index, to), plain: plain.slice(index, to) };
+  };
+  const pr = plain.match(CREATE);
+  if (pr) return at(pr.index, pr.index + pr[0].length, false);
+  const path = String.raw`\/?repos\/(?:[^\s"'/]+\/[^\s"'/]+|\$\{?\w+\}?)\/pulls`;
+  return [...plain.matchAll(API)].map(m => at(m.index, m.index + m[0].length, true)).find(found =>
+    (new RegExp(String.raw`\s${path}(?=\s|$)`).test(found.plain) || new RegExp(String.raw`\s(["'])${path}\1(?=\s|$)`).test(found.call)) &&
+    /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(found.plain) && !/(?:-X|--method)[ =]?GET\b/.test(found.plain));
+}
+
+const FIELD = `(?:-f|-F|--field|--raw-field)[ =]["']?`;
+const readJson = text => { try { return JSON.parse(text) ?? {}; } catch { return {}; } };
+// What only the shell knows is no name.
+const literal = name => (name && !/[$`]/.test(name) ? name : undefined);
+// The `git add`s of a command that commits, `commit -a` as the add it stands for; null when it commits nothing.
+function staging(before) {
+  const plain = unquoted(before), calls = [...plain.matchAll(/\bgit\s+(?:-[cC]\s+\S+\s+)*(add|commit)\b((?:\\\n|[^;&|\n])*)/g)];
+  if (!calls.some(m => m[1] === 'commit')) return null;
+  return calls.flatMap(m => {
+    if (m[1] === 'commit') return /\s(?:-[a-z]*a[a-z]*|--all)(?=\s|$)/.test(m[2]) ? [['-u']] : [];
+    const start = m.index + m[0].length - m[2].length;
+    const args = before.slice(start, start + m[2].length).replace(/\\\n/g, ' ').replace(/\s\d*[<>]+\s*\S*/g, ' ');
+    return [[...args.matchAll(new RegExp(WORD, 'g'))].map(word)];
+  });
+}
 
 function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) {
   if (tool === 'Bash') {
     const command = input.command ?? '';
-    const pr = unquoted(command).match(CREATE);
+    const pr = creation(command);
     if (!pr) return;
-    const moved = [...command.slice(0, pr.index).matchAll(new RegExp(`(?:^|[;&\\n])\\s*cd\\s+${WORD}`, 'g'))].at(-1);
+    const before = command.slice(0, pr.index);
+    const moved = [...before.matchAll(new RegExp(`(?:^|[;&\\n])\\s*cd\\s+${WORD}`, 'g'))].at(-1);
     const dir = moved ? resolve(cwd, word(moved)) : cwd;
-    const file = word(command.slice(pr.index).match(new RegExp(`(?:--body-file|\\s-F)[ =]${WORD}`)));
+    const option = (names, text = pr.call) => word(text.match(new RegExp(`\\s(?:${names})${WORD}`)));
+    const file = pr.api ? option(`--input[ =]|${FIELD}body=@`) : option('--body-file[ =]|-F[ =]?', command.slice(pr.index));
     const text = file && file !== '-' ? attempt('cat', [resolve(dir, file)]) : null;
-    checkPullRequest(`${command}\n${text ?? ''}`, existingDir(dir), Boolean(file && file !== '-' && text === null));
+    const sent = pr.api && text ? readJson(text) : {};
+    const body = `${command}\n${sent.body ?? text ?? ''}`;
+    // A body the shell puts together, or a file this command still writes, can't be read here, but its text may stand in the command.
+    const unread = Boolean(file && text === null && (pr.api || file !== '-')) || (pr.api && new RegExp(`\\s${FIELD}body=["']?[$\`]`).test(pr.call));
+    checkPullRequest(body, existingDir(dir), unread);
+    if (unread && !CLOSES.test(command)) return;
+    const shown = name => (pr.api && unread ? command.match(new RegExp(`"${name}"\\s*:\\s*"([^"]+)"`))?.[1] : undefined);
+    const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`) ?? shown(name)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
+    checkSize(body, existingDir(dir), { base: literal(base), head: literal(head), commits: staging(before) });
   } else if (tool?.endsWith('create_pull_request')) {
     checkPullRequest(input.body ?? '', cwd);
+    checkSize(input.body ?? '', cwd, { base: input.base, head: input.head });
   } else {
     const path = input.file_path ?? input.notebook_path;
     if (path) checkEdit(resolve(cwd, path));
