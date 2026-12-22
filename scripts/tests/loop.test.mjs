@@ -42,6 +42,8 @@ else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.pla
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
 else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, headRefName: p.head, labels: p.labels.map(name => ({ name })) }))); }
+else if (c1 === 'pr' && c2 === 'list' && /mergeStateStatus/.test(flag('--json') || '')) { const l = s.autoPrs || []; s.autoPrs = l.filter(p => p.mergeStateStatus !== 'BLOCKED'); save(); out(l); } // a PR just updated is in checks for one poll, then merges
+else if (c1 === 'api' && pos.some(x => x.endsWith('/update-branch'))) { const n = Number(pos.find(x => x.endsWith('/update-branch')).split('/')[4]); (s.updates = s.updates || []).push({ pr: n, waiting: (s.autoPrs || []).filter(p => p.mergeStateStatus !== 'BEHIND').length }); const p = (s.autoPrs || []).find(x => x.number === n); if (p) p.mergeStateStatus = 'BLOCKED'; save(); }
 else if (c1 === 'pr' && c2 === 'list' && !flag('--head')) { const k = (s.inCi || []).length ? s.inCi.shift() : 0; s.ciPolls = (s.ciPolls || 0) + 1; save(); out(Array.from({ length: k }, (_, i) => ({ number: 900 + i, statusCheckRollup: [{ name: 'lint', status: 'IN_PROGRESS' }, { name: 'verify', status: i % 2 ? 'QUEUED' : 'IN_PROGRESS' }] })).concat([{ number: 999, statusCheckRollup: [{ name: 'verify', status: 'COMPLETED' }] }])); }
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
 else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); (s.events = s.events || []).push('created ' + p.number); save(); console.log('https://example.test/o/r/pull/' + p.number); }
@@ -850,4 +852,20 @@ test('QUEUE_CMD defaults to off: the loop marks its PR ready itself and never li
   assert.deepEqual(gh().events, ['created 301', 'ready 301']);
   assert.deepEqual(gh().merges.map(m => m.pr), [301]);
   assert.equal(gh().reviewPolls, undefined);
+});
+
+test('after the last slice the loop merges main into each behind auto-merge PR, one at a time', t => {
+  const open = number => ({ number, headRefName: `loop/${number}`, mergeStateStatus: 'BEHIND', autoMergeRequest: {} });
+  const { run, gh } = scratch(t, { subIssues: [], autoPrs: [open(11), open(12)] });
+  const r = run(['100'], { POLL_SECS: '0', DRAIN_SECS: '30' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(gh().updates, [{ pr: 11, waiting: 0 }, { pr: 12, waiting: 0 }], 'PR 12 is updated only after PR 11 left the list, never while another is in checks');
+  assert.deepEqual((gh().unexpected || []).filter(c => !c.startsWith('api rate_limit')), []);
+});
+
+test('a behind PR is left alone with AUTO_MERGE=0', t => {
+  const { run, gh } = scratch(t, { subIssues: [], autoPrs: [{ number: 11, headRefName: 'loop/11', mergeStateStatus: 'BEHIND', autoMergeRequest: {} }] });
+  const r = run(['100'], { AUTO_MERGE: '0', POLL_SECS: '0', DRAIN_SECS: '5' }, { timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(gh().updates, undefined);
 });
