@@ -944,9 +944,9 @@ Text about it: none names it, searched the guide
 Co-authored-by: A <a@example.com>
 Signed-off-by: B <b@example.com>
 `;
-function proving(t, state) {
+function proving(t, state, setting = 'require_proof=1\n') {
   const s = scratch(t, { subIssues: [201], ...state });
-  mkdirSync(join(s.work, '.agents')); writeFileSync(join(s.work, '.agents/issue-gate'), 'require_proof=1\n');
+  mkdirSync(join(s.work, '.agents')); writeFileSync(join(s.work, '.agents/issue-gate'), setting);
   git(s.work, 'add', '.'); git(s.work, 'commit', '-qm', 'gate'); git(s.work, 'push', '-q', 'origin', 'main');
   const file = join(s.work, '..', 'proof.txt'); writeFileSync(file, PROOF);
   const set = change => { const now = s.gh(); change(now); writeFileSync(join(s.work, '..', 'gh-state.json'), JSON.stringify(now)); };
@@ -957,7 +957,7 @@ test('require_proof: the PR carries the proof of the commit message and is marke
   const s = proving(t); const r = s.run({ FAKE_PROOF: 'always' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const [pr] = s.gh().prs;
-  assert.match(pr.body, /^Closes #201\n\n## Proof\n[^]*Text about it: none names it/); assert.doesNotMatch(pr.body, /example\.com/);
+  assert.match(pr.body, /^Closes #201\n\n<!-- loop:proof \w+ -->\n## Proof\n[^]*Text about it: none names it/); assert.doesNotMatch(pr.body, /example\.com/);
   assert.equal(pr.ready, true); assert.equal(s.sessions(), 1);
 });
 
@@ -973,7 +973,7 @@ test('require_proof: without it the pushed PR stays a draft with the reason in i
   assert.equal(r.status, 1); assert.equal(s.sessions(), 2);
   assert.equal(s.gh().prs[0].ready, false); assert.match(s.gh().prs[0].comments.at(-1).body, /stays a draft: .*no `## Proof` section/);
   assert.equal(s.run({ FAKE_PROOF: 'always' }).status, 0);
-  const { prs } = s.gh(); assert.equal(prs.length, 1); assert.equal(prs[0].ready, true); assert.match(prs[0].body, /^Closes #201\n\n## Proof/);
+  const { prs } = s.gh(); assert.equal(prs.length, 1); assert.equal(prs[0].ready, true); assert.match(prs[0].body, /^Closes #201\n\n<!-- loop:proof \w+ -->\n## Proof/);
 });
 
 test('a project that asks for no proof gets one session and the body it had', t => {
@@ -990,7 +990,7 @@ test('require_proof: a refused proof on the PR is replaced by the next run\'s, a
   s.proof(PROOF); const r = s.run({ FAKE_PROOF: 'always' });
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(s.sessions(), 3);
   const { body, ready } = s.gh().prs[0]; assert.equal(ready, true);
-  assert.match(body, /^Closes #201\n\nBy hand\.\n\n## Proof\n[^]*the start screen[^]*\n\n## Notes\nkept$/); assert.doesNotMatch(body, /TBD/);
+  assert.match(body, /^Closes #201\n\nBy hand\.\n\n<!-- loop:proof \w+ -->\n## Proof\n[^]*the start screen[^]*\n\n## Notes\nkept$/); assert.doesNotMatch(body, /TBD/);
 });
 
 test('require_proof: no PR is marked ready when its body cannot be read or written; an empty body is filled', t => {
@@ -998,7 +998,7 @@ test('require_proof: no PR is marked ready when its body cannot be read or writt
     const s = proving(t); assert.equal(s.run().status, 1);
     s.set(change); s.run({ FAKE_PROOF: 'always' });
     const [pr] = s.gh().prs; assert.equal(pr.ready, ready); assert.equal(s.sessions(), sessions);
-    if (ready) assert.match(pr.body, /^Closes #201\n\n## Proof/);
+    if (ready) assert.match(pr.body, /^Closes #201\n\n<!-- loop:proof \w+ -->\n## Proof/);
   }
 });
 
@@ -1020,4 +1020,37 @@ test('require_proof: a fix round\'s proof replaces the first one', t => {
   assert.equal(first.status, 1); s.proof(PROOF.replace('the start screen', 'the fixed screen'));
   assert.equal(s.run({ QUEUE_OWNS_REVIEW: '', FAKE_PROOF: 'always' }).status, 0);
   assert.match(s.gh().prs[0].body, /the fixed screen/); assert.doesNotMatch(s.gh().prs[0].body, /the start screen/);
+});
+
+test('what a person corrected in the proof, or wrote below it, stays until a newer commit brings a proof', t => {
+  for (const setting of ['require_proof=1\n', '']) {
+    const s = proving(t, {}, setting); const loop = extra => s.run({ QUEUE_OWNS_REVIEW: '', ...extra });
+    assert.equal(loop({ FAKE_PROOF: 'always', FAKE_VERDICT: 'changes' }).status, 1);
+    s.set(now => { now.prs[0].body = now.prs[0].body.replace('the start screen', 'Settings, by hand') + '\n\nSize: generated file'; });
+    const { body } = s.gh().prs[0];
+    assert.equal(loop().status, 0); assert.equal(s.gh().prs[0].body, body);
+  }
+});
+
+test('a proof goes above a hand-written one the gate refuses and above an open code fence, once', t => {
+  for (const rest of ['## Summary\nx\n\n### Proof\nTBD\n\n### Notes\nkept', '```\nleft open']) {
+    const s = proving(t); assert.equal(s.run().status, 1);
+    s.set(now => { now.prs[0].body = `Closes #201\n\n${rest}`; });
+    const r = s.run({ FAKE_PROOF: 'always' }); assert.equal(r.status, 0, r.stdout);
+    const { body } = s.gh().prs[0]; assert.ok(body.endsWith(rest)); assert.equal(body.match(/It works/g).length, 1); assert.equal(s.sessions(), 3);
+  }
+});
+
+test('require_proof: a git that prints signatures does not switch the check off', t => {
+  const s = proving(t); git(s.work, 'config', 'log.showSignature', 'true');
+  const r = s.run(); assert.equal(r.status, 1); assert.match(r.stdout, /asked once more/); assert.equal(s.gh().prs[0].ready, false);
+});
+
+test('a proof script that fails leaves a draft where the project asks for the proof, and changes nothing elsewhere', t => {
+  for (const [setting, status] of [['require_proof=1\n', 1], ['', 0]]) {
+    const s = proving(t, {}, setting); assert.equal(s.run({ FAKE_NO_COMMIT: '1' }).status, 1);
+    git(s.work, 'config', 'branch.loop/201.start', 'f'.repeat(40));
+    const r = s.run({ FAKE_PROOF: 'always' }); assert.equal(r.status, status, r.stdout);
+    assert.equal(s.gh().prs[0].ready, !status); if (status) assert.match(r.stdout, /could not be put on the PR/);
+  }
 });
