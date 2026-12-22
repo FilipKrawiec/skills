@@ -39,7 +39,7 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 
 ### Hand over
 
-The same gaps come back in review: a criterion nothing in the product reaches or no test proves, another reader of the changed state left behind, text left untrue. Find them before the PR leaves draft, and write what you found in its body; with `require_proof=1` in `.agents/issue-gate` the gate refuses to mark it ready without:
+The same gaps come back in review: a criterion nothing in the product reaches or no test proves, another reader of the changed state left behind, text left untrue. Find them before the PR leaves draft, and write what you found in its body (at the end of your last commit's message when the loop opens the PR); with `require_proof=1` in `.agents/issue-gate` the gate refuses to mark it ready without:
 
 ```markdown
 ## Proof

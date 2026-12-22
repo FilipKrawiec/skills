@@ -40,21 +40,22 @@ else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) out(s.subIssues.map(n =
 else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1].split('/')[4]] || []).map(n => s.issues[n]));
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
+else if (c1 === 'api' && /\\/issues\\/\\d+$/.test(pos[1])) out(s.issues[pos[1].split('/').pop()]);
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
 else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, headRefName: p.head, labels: p.labels.map(name => ({ name })) }))); }
 else if (c1 === 'pr' && c2 === 'list' && /mergeStateStatus/.test(flag('--json') || '')) { const l = s.autoPrs || []; s.autoPrs = l.filter(p => p.mergeStateStatus !== 'BLOCKED'); save(); out(l); } // a PR just updated is in checks for one poll, then merges
 else if (c1 === 'api' && pos.some(x => x.endsWith('/update-branch'))) { const n = Number(pos.find(x => x.endsWith('/update-branch')).split('/')[4]); (s.updates = s.updates || []).push({ pr: n, waiting: (s.autoPrs || []).filter(p => p.mergeStateStatus !== 'BEHIND').length }); const p = (s.autoPrs || []).find(x => x.number === n); if (p) p.mergeStateStatus = 'BLOCKED'; save(); }
 else if (c1 === 'pr' && c2 === 'list' && !flag('--head')) { const k = (s.inCi || []).length ? s.inCi.shift() : 0; s.ciPolls = (s.ciPolls || 0) + 1; save(); out(Array.from({ length: k }, (_, i) => ({ number: 900 + i, statusCheckRollup: [{ name: 'lint', status: 'IN_PROGRESS' }, { name: 'verify', status: i % 2 ? 'QUEUED' : 'IN_PROGRESS' }] })).concat([{ number: 999, statusCheckRollup: [{ name: 'verify', status: 'COMPLETED' }] }])); }
 else if (c1 === 'pr' && c2 === 'list') out(s.prs.filter(p => p.head === flag('--head')));
-else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); (s.events = s.events || []).push('created ' + p.number); save(); console.log('https://example.test/o/r/pull/' + p.number); }
-else if (c1 === 'pr' && c2 === 'view') out({ comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
+else if (c1 === 'pr' && c2 === 'create') { const p = { number: 301 + s.prs.length, head: flag('--head'), body: flag('--body'), labels: [], comments: [], files: [], ready: false }; s.prs.push(p); (s.events = s.events || []).push('created ' + p.number); save(); console.log('https://example.test/o/r/pull/' + p.number); }
+else if (c1 === 'pr' && c2 === 'view') out({ body: pr(pos[2]).body, comments: pr(pos[2]).comments.map(c => ({ body: c.body, author: { login: c.author } })), labels: pr(pos[2]).labels.map(name => ({ name })) });
 else if (c1 === 'pr' && c2 === 'diff') console.log(pr(pos[2]).files.join('\\n'));
 else if (c1 === 'pr' && c2 === 'checks') { if (a.includes('--json')) { // until call pendingFor a 'build' check that is not required is still running
   s.checkCalls = (s.checkCalls || 0) + 1; save(); const req = a.includes('--required'); const building = !req && s.checkCalls <= (s.pendingFor || 0) ? [{ name: 'build', bucket: 'pending' }] : [];
   out(building.concat(s.checkCalls <= (s.appearAfter || 0) || (req && s.plan403) ? [] : s.requiredChecks.map(name => ({ name, bucket: (s.buckets || {})[name] || (s.checksFail ? 'fail' : 'pass'), link: (s.runs || {})[name] ? \`https://github.com/o/r/actions/runs/\${s.runs[name]}/job/9\` : '' })))); } else { s.watches = (s.watches || 0) + 1; save(); process.exit(s.checksFail || s.watches <= (s.failWatches || 0) ? 1 : 0); } }
 else if (c1 === 'run' && c2 === 'view' && a.includes('--log-failed')) { const log = (s.runLogs || {})[pos[2]]; if (log === undefined) process.exit(1); process.stdout.write(log); }
 else if (c1 === 'pr' && c2 === 'comment') { pr(pos[2]).comments.push({ body: flag('--body'), author: login }); save(); }
-else if (c1 === 'pr' && c2 === 'edit') { if (s.labelFails && flag('--add-label')) process.exit(1); if (flag('--add-label')) pr(pos[2]).labels.push(flag('--add-label')); if (flag('--add-assignee')) pr(pos[2]).assignee = flag('--add-assignee'); save(); }
+else if (c1 === 'pr' && c2 === 'edit') { if (s.labelFails && flag('--add-label')) process.exit(1); if (flag('--add-label')) pr(pos[2]).labels.push(flag('--add-label')); if (flag('--body')) pr(pos[2]).body = flag('--body'); if (flag('--add-assignee')) pr(pos[2]).assignee = flag('--add-assignee'); save(); }
 else if (c1 === 'pr' && c2 === 'merge') { (s.merges = s.merges || []).push({ pr: Number(pos[2]), head: flag('--match-head-commit') }); save(); }
 else if (c1 === 'pr' && c2 === 'ready') { pr(pos[2]).ready = true; (s.events = s.events || []).push('ready ' + pos[2]); save(); }
 else { s.unexpected = (s.unexpected || []).concat([a.join(' ')]); save(); process.exit(1); }
@@ -80,7 +81,9 @@ findings" ;;
     [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
     [ -n "$FAKE_ONCE" ] && [ -e "$AGENT_LOG.once" ] && { echo "cost: 0.25"; exit 0; }
     touch "$AGENT_LOG.once"
-    [ -n "$FAKE_NO_COMMIT" ] || [ "$issue" = "$FAKE_NO_COMMIT_ISSUE" ] || { echo "$issue" > "slice-$issue-$(date +%s)-$$.txt"; git add .; git -c user.name=t -c user.email=t@example.com commit -qm "work on $issue"; } ;;
+    [ -n "$FAKE_NO_COMMIT" ] || [ "$issue" = "$FAKE_NO_COMMIT_ISSUE" ] || { echo "$issue" > "slice-$issue-$(date +%s)-$$.txt"; git add .; git -c user.name=t -c user.email=t@example.com commit -qm "work on $issue"; }
+    case "$FAKE_PROOF" in always) ;; retry) case "$prompt" in *"would be refused"*) ;; *) FAKE_PROOF=;; esac ;; *) FAKE_PROOF=;; esac
+    [ -z "$FAKE_PROOF" ] || git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -F "$FAKE_PROOF_FILE" ;;
 esac
 if [ -n "$FAKE_JSON" ]; then printf '%s\\n' "$FAKE_JSON"; elif [ -n "$FAKE_TEXT" ]; then echo "$FAKE_TEXT"; elif [ -z "$FAKE_SILENT" ]; then echo "cost: 0.25"; fi
 `;
@@ -924,4 +927,54 @@ test('a behind PR is left alone with AUTO_MERGE=0', t => {
   const r = run(['100'], { AUTO_MERGE: '0', POLL_SECS: '0', DRAIN_SECS: '5' }, { timeout: 30000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(gh().updates, undefined);
+});
+
+const PROOF = `work
+
+## Proof
+| Criterion | Reached from | Fails without it |
+| --- | --- | --- |
+| It works | the start screen | \`it works\` |
+
+Also reads this: the settings screen, unchanged
+Text about it: none names it, searched the guide
+
+Co-Authored-By: A <a@example.com>
+`;
+function proving(t, state) {
+  const s = scratch(t, { subIssues: [201], ...state });
+  mkdirSync(join(s.work, '.agents')); writeFileSync(join(s.work, '.agents/issue-gate'), 'require_proof=1\n');
+  git(s.work, 'add', '.'); git(s.work, 'commit', '-qm', 'gate'); git(s.work, 'push', '-q', 'origin', 'main');
+  const file = join(s.work, '..', 'proof.txt'); writeFileSync(file, PROOF);
+  return { ...s, run: extra => s.run(['100'], { QUEUE_OWNS_REVIEW: '1', FAKE_PROOF_FILE: file, ...extra }), sessions: () => s.log().filter(l => l.startsWith('implementer')).length };
+}
+
+test('require_proof: the PR carries the proof of the commit message and is marked ready', t => {
+  const s = proving(t); const r = s.run({ FAKE_PROOF: 'always' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const [pr] = s.gh().prs;
+  assert.match(pr.body, /^Closes #201\n\n## Proof\n[^]*Text about it: none names it/); assert.doesNotMatch(pr.body, /Co-Authored-By/);
+  assert.equal(pr.ready, true); assert.equal(s.sessions(), 1);
+});
+
+test('require_proof: an implementer that left it out is asked once more, with the reason', t => {
+  const s = proving(t); const r = s.run({ FAKE_PROOF: 'retry' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(s.prompt('implementer'), /no `## Proof` section[^]*end of a commit's message/);
+  assert.equal(s.gh().prs[0].ready, true); assert.equal(s.sessions(), 2);
+});
+
+test('require_proof: without it the pushed PR stays a draft with the reason in its log; a rerun completes it', t => {
+  const s = proving(t); const r = s.run();
+  assert.equal(r.status, 1); assert.equal(s.sessions(), 2);
+  assert.equal(s.gh().prs[0].ready, false); assert.match(s.gh().prs[0].comments.at(-1).body, /stays a draft: .*no `## Proof` section/);
+  assert.equal(s.run({ FAKE_PROOF: 'always' }).status, 0);
+  const { prs } = s.gh(); assert.equal(prs.length, 1); assert.equal(prs[0].ready, true); assert.match(prs[0].body, /^Closes #201\n\n## Proof/);
+});
+
+test('a project that asks for no proof gets one session and the body it had', t => {
+  const s = scratch(t, { subIssues: [201] });
+  assert.equal(s.run(['100'], { QUEUE_OWNS_REVIEW: '1' }).status, 0);
+  assert.equal(s.gh().prs[0].body, 'Closes #201'); assert.equal(s.gh().prs[0].ready, true);
+  assert.equal(s.log().length, 1);
 });
