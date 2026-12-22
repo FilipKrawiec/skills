@@ -29,9 +29,11 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 - **CI is the gate.** Where CI runs verify, don't run it or its affected tests locally (`tdd` Gate); without CI, run it once.
 - **The fix command owns formatting and autofixable lint;** report what it can't resolve.
 - **One PR per finished outcome.** Each push restarts CI, so push once the outcome is complete and its focused tests pass; split only where `spec` says. File anything beyond it as a follow-up issue.
+- **Wait on CI cheaply.** The API quota is shared by every session on the token; one watcher per PR, never `gh run watch` (it polls every 3 s), `gh pr checks <pr> --watch --interval 60` or a long background wait instead of a short sleep loop; read `gh api rate_limit` (free) before a long wait and sleep to its reset when under 300 calls remain.
 - **A PR under check takes only its fixes,** in one push; a new ask gets a new PR.
 - **Every PR closes its own issue** with `Closes #<N>` first in the body; a PR delivering one part closes a sub-issue. Exceptions: an epic, an issue closed as not planned or a duplicate, a prototype branch (`prototype`).
 - **Use only the issue's named device.** Run, install or test on the hardware or simulator its Device field names, never another, and never replace a build the owner is using on hardware; if hardware is named and held by the owner, stop and report instead of using it.
+- **Shut down what the session booted.** A session that boots or attaches a simulator or emulator (a build-and-run check, a live-view panel) shuts down that device before it ends its turn with no run left on it, and never one a dev run of the owner's or another session's run still uses; list booted devices first (`xcrun simctl list devices booted`) and stop only your own. Only the loop cleans up after a session, so an interactive session that skips this leaves idle devices holding memory and CPU for days.
 - **Fix a flaky test now** in its own PR; a rerun is never the fix.
 
 ## 3. Verify
@@ -49,6 +51,10 @@ Risk: R0 reverts trivially, R1 by revert, R2 loses data, money or access, or can
 
 Size the fix to the gap: patch small gaps in the PR, running only the tests each fix touches; redo only a wrong approach, and only when that costs less than patching. Fix each Nit the review puts here. Fix any other finding when cheap and in scope; else file a follow-up and say so in the PR. If a second round still leaves a Blocker or Important, stop redoing: narrow the issue to the passing criteria and return the rest to `spec`.
 
-Once approved: with a queue command, label `review:queued` (plus `lane:owner` for an owner slice), comment `Approved head: <sha>` and run it. Otherwise mark the PR ready with `gh pr merge <pr> --auto --squash --match-head-commit <sha>`. A `lane:owner` slice waits for the owner's merge. Never bypass protections.
+Before opening a PR, the work has a slice issue (never only an epic) on the project board; open or link it first, and write `Closes #<slice>` in the PR body. Request no reviewer and assign nobody unless the PR touches an owner path (`lane:owner`): the owner is not the default reviewer.
+
+A PR stays a draft while its work is in progress. Promotion is automatic and in two steps: when the work is finished and the required checks pass, mark it ready (`gh pr ready <pr>`) and have it reviewed; only when a reviewer other than the implementer approves its head, enable auto-merge on that head (`gh pr merge <pr> --auto --squash --match-head-commit <sha>`). Never enable auto-merge at open or before that approval: the implementer never reviews its own work, so an unreviewed PR must not be able to merge. Never leave an approved PR as a draft or without auto-merge. A `lane:owner` PR, one labelled `review:hold`, and a prototype reference branch are not promoted. A push after approval returns the PR to review (auto-merge off until the new head is approved).
+
+Once approved: with a queue command, label `review:queued` (plus `lane:owner` for an owner slice), comment `Approved head: <sha>` and run it. Otherwise promote it as above with `gh pr merge <pr> --auto --squash --match-head-commit <sha>`. A `lane:owner` slice waits for the owner's merge. Never bypass protections.
 
 A PR waits for the owner only for an owner gate (`lane:owner`, a reserved gated path) or a Blocker or Important finding still open after the loop's one review fix round. When a session, not the loop, owns the PR, read [pr-follow-up.md](references/pr-follow-up.md).
