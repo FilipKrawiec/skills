@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -126,7 +126,7 @@ function scratch(t, state = {}) {
   const gh = () => JSON.parse(readFileSync(file, 'utf8'));
   const prompt = role => readFileSync(`${env.AGENT_LOG}.${role}-prompt`, 'utf8');
   const log = () => (existsSync(env.AGENT_LOG) ? readFileSync(env.AGENT_LOG, 'utf8').trim().split('\n') : []);
-  return { work, run, gh, log, prompt };
+  return { work, bin, run, gh, log, prompt };
 }
 
 test('two dependent slices are delivered in order, each PR is ready with squash auto-merge pinned to its approved head, and the run log and cost are in the PR', t => {
@@ -557,7 +557,7 @@ test('without an approval on the head the PR is neither ready nor merged, in eit
 test('the loop and hook carry their line budgets and name no person, account or path of the author', () => {
   const lines = f => readFileSync(f, 'utf8').split('\n').length - 1;
   assert.ok(lines(recipe) + lines(hook) + lines(join(loopDir, 'check-protection.sh')) <= 160, 'loop, hook and check total 160 lines');
-  for (const f of [recipe, hook]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--admin/i, f);
+  for (const f of [recipe, hook, join(loopDir, 'prototyping.sh')]) assert.doesNotMatch(readFileSync(f, 'utf8'), /filip|krawiec|\/Users\/|--admin/i, f);
 });
 
 test('the pre-push hook refuses a push to the default branch and a force-push, and allows a feature branch', t => {
@@ -652,6 +652,15 @@ test('QUEUE_OWNS_REVIEW: a slice whose merge is the owner\'s is ready only with 
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /stays a draft: it could not be labelled lane:owner/);
   assert.equal(failing.gh().prs[0].ready, false);
+});
+
+test('QUEUE_OWNS_REVIEW: a rerun leaves a slice whose ready PR the queue has, and resumes one whose PR is a draft', t => {
+  const pr = (number, issue, ready) => ({ number, head: `loop/${issue}`, labels: [], comments: [], files: [], ready });
+  const { run, log } = scratch(t, { blockedBy: {}, prs: [pr(301, 201, true), pr(302, 202, false)] });
+  const r = run(['100'], { QUEUE_OWNS_REVIEW: '1' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /skipped #201: its PR is with the merge queue/);
+  assert.deepEqual(log().map(l => l.split(' ')[1]), ['issue=202']);
 });
 
 test('QUEUE_OWNS_REVIEW: a slice whose blocker has not merged is not started, and the run says so', t => {
@@ -756,6 +765,42 @@ test('at MAX_OPEN_PRS a bug or a slice whose PR is open goes before a new slice,
     const r = run(['100'], { MAX_OPEN_PRS: '2', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(log()[0] ?? '', new RegExp(`^implementer issue=${next} `), r.stdout);
+  }
+});
+
+// A worktree on a proto/ branch, last committed to and touched `minutes` ago.
+function prototype(work, minutes) {
+  const tree = join(work, '..', 'proto'); const then = new Date(Date.now() - minutes * 60000);
+  git(work, 'worktree', 'add', '-q', '-b', 'proto/dial', tree);
+  const r = spawnSync('git', ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'round'],
+    { env: { ...process.env, GIT_COMMITTER_DATE: then.toISOString() } });
+  assert.equal(r.status, 0);
+  utimesSync(join(tree, '.git'), then, then);
+  return tree;
+}
+
+test('no slice starts while the owner prototypes: a worktree just created, committed to or edited', t => {
+  for (const use of [
+    work => prototype(work, 0),
+    work => utimesSync(join(prototype(work, 120), '.git'), new Date(), new Date()),
+    work => writeFileSync(join(prototype(work, 120), 'new round.txt'), 'x'),
+  ]) {
+    const { work, bin, run, log } = scratch(t);
+    use(work);
+    writeFileSync(join(bin, 'sleep'), `#!/bin/sh\ntouch '${join(work, '.loop-pause')}'\n`); chmodSync(join(bin, 'sleep'), 0o755);
+    const r = run(['100'], {}, { timeout: 15000 });
+    assert.match(r.stdout, /waiting: the owner is prototyping/);
+    assert.deepEqual(log(), []);
+  }
+});
+
+test('a prototype left alone for an hour, or PROTO_QUIET_MINS=0, holds nothing', t => {
+  for (const [minutes, env] of [[120, {}], [0, { PROTO_QUIET_MINS: '0' }]]) {
+    const { work, run, log } = scratch(t);
+    prototype(work, minutes);
+    const r = run(['100'], env, { timeout: 30000 });
+    assert.doesNotMatch(r.stdout, /prototyping/);
+    assert.notDeepEqual(log(), [], r.stdout + r.stderr);
   }
 });
 
