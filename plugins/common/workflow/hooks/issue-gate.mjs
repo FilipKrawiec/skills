@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Issue gate, on in a repository that commits `.agents/issue-gate`: no file edit on a branch with no issue, and no PR whose body closes none.
 //   hook (PreToolUse, JSON on stdin)   exit 2 refuses the call, with the reason on stderr
-//   issue-gate.mjs start <N>           checks issue N is open, puts its card In progress and records it for the branch
+//   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
+//                                      for the branch and names the PRs handed back for someone to finish first
 // The marker file may set the project's limits, one per line, each off when absent:
 //   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue; those that wait for the owner don't count
 //   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
@@ -52,7 +53,14 @@ function start(number) {
   for (const { line, name, value } of root ? settings(root) : []) {
     if (!LIMITS.includes(name) || !value) console.error(`issue-gate: .agents/issue-gate sets nothing with '${line}': write <${LIMITS.join('|')}>=<number>.`);
   }
-  if (root && issue && !issue.labels.includes('type:bug')) checkOpenPullRequests(root, branch);
+  const others = root && issue ? openPullRequests(root).filter(pr => pr.ref !== branch) : [];
+  const started = others.find(pr => closes(pr, number));
+  if (started) {
+    refuse(`#${started.number} is already open for #${number}. Continue it: check out its branch, ${started.ref}, and run this again there. ` +
+      `Where you can't push to that branch, build on its commits in yours, close #${started.number} and run this again.`);
+  }
+  const feature = issue && !issue.labels.includes('type:bug');
+  if (feature) checkOpenPullRequests(root, others);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);
   const found = issue && board(cwd);
   const card = found && ['item-add', 'item-edit'].every(verb => attempt('gh', ['project', verb, found[0], '--owner', found[1],
@@ -60,17 +68,38 @@ function start(number) {
   console.log(`${branch}: issue #${number}${card ? ', card In progress' : ''}`);
   const lines = root && limit(root, 'max_changed_lines');
   if (lines) console.log(`Plan its PR under ${lines} changed lines, tests and generated files included; if it would pass that, split the issue now (\`spec\`).`);
+  const returned = feature ? others.filter(pr => handedBack(root, pr)) : [];
+  if (returned.length) {
+    console.log(`Handed back unfinished, with no session on it: ${returned.map(pr => `#${pr.number} (branch ${pr.ref})`).join(', ')}. ` +
+      'Finish it before new work, unless the owner asked for this issue now.');
+  }
   if (!issue) console.error(`issue-gate: gh could not read #${number}; check the issue and its card yourself.`);
   else if (found === null || (found && !card)) console.error(`issue-gate: the card of #${number} was not moved; add it to the board yourself.`);
 }
 
+// The open PRs; none where `gh` can't tell.
+function openPullRequests(root) {
+  const out = attempt('gh', ['api', 'repos/{owner}/{repo}/pulls?state=open&per_page=100', '--jq',
+    '[.[]|{number,draft,body,ref:.head.ref,sha:.head.sha,labels:[.labels[].name]}]'], root);
+  return out ? JSON.parse(out) : [];
+}
+const waitsForOwner = pr => pr.labels.some(label => WAITS_FOR_OWNER.includes(label));
+const closes = (pr, number) => [...(pr.body ?? '').matchAll(new RegExp(CLOSES, 'gi'))].some(([, repo, n]) => repo === '#' && n === number);
+
+// A merge queue or review loop that starts no more fixes for a PR leaves a comment opening `<!-- <name>:unfixed head=<sha> -->`.
+// It holds until the next push.
+function handedBack(root, pr) {
+  if (pr.draft || waitsForOwner(pr)) return false;
+  const out = attempt('gh', ['api', '--paginate', `repos/{owner}/{repo}/issues/${pr.number}/comments?per_page=100`, '--jq',
+    '.[].body|split("\n")[0]'], root);
+  return (out ?? '').split('\n').some(line => /^<!-- [\w-]+:unfixed head=(\w+) -->/.exec(line)?.[1] === pr.sha);
+}
+
 // Finish before starting: every open PR drifts from the default branch while another one merges.
-function checkOpenPullRequests(root, branch) {
-  const max = limit(root, 'max_open_prs');
-  const out = max && attempt('gh', ['api', 'repos/{owner}/{repo}/pulls?state=open&per_page=100', '--jq',
-    '[.[]|{number,ref:.head.ref,labels:[.labels[].name]}]'], root);
-  if (!out) return;
-  const open = JSON.parse(out).filter(pr => pr.ref !== branch && !pr.labels.some(label => WAITS_FOR_OWNER.includes(label)));
+function checkOpenPullRequests(root, others) {
+  const max = root && limit(root, 'max_open_prs');
+  if (!max) return;
+  const open = others.filter(pr => !waitsForOwner(pr));
   if (open.length < max) return;
   refuse(`${open.length} PRs are open and this project's limit is ${max}: ${open.map(pr => `#${pr.number}`).join(', ')}. ` +
     'Finish one that no other session is working on, the nearest to merging first, then start this issue. ' +
