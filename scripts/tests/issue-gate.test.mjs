@@ -352,11 +352,18 @@ test('the body judged is the one the call sends, and one only the shell can buil
     `${commit}gh api repos/o/r/pulls -f title=t -f head=work -f body=${doc(proof())}`, `${commit}gh api repos/o/r/pulls --input - <<'EOF'\n{"title":"t","draft":true,"body":"Closes #3"}\nEOF`,
     `${commit}gh pr create --body "$(cat proof.md)"`, 'gh api repos/o/r/pulls --input p.json',
     `cat > b.md <<'EOF'\nCloses #3\nEOF\njq -Rs '{title:"t",head:"work",body:.,draft:true}' b.md | gh api repos/o/r/pulls --input -`,
-    `cat > b.md <<'EOF'\n${proof()}\nEOF\ngh pr create --title t --body-file b.md`, `gh api graphql -f query='{viewer{login}}'; grep -rn markPullRequestReadyForReview .`]) assert.equal(s.pr(command), 0, command);
+    `cat > b.md <<'EOF'\n${proof()}\nEOF\ngh pr create --title t --body-file b.md`, `cat > n.md <<'EOF'\nCloses #3\nEOF\ncat >> n.md <<'EOF'\n${proof()}\nEOF\ngh pr create --title t --body-file n.md`, `cat > n.md <<EOF\nCloses #3\n$(cat proof.md)\nEOF\ngh pr create --title t --body-file n.md`,
+    `gh api graphql -f query='{viewer{login}}'; grep -rn markPullRequestReadyForReview .`]) assert.equal(s.pr(command), 0, command);
   for (const command of [`${commit}gh pr create --title t --body ${doc('Closes #3')}`, `gh api repos/o/r/pulls --input - <<'EOF'\n{"title":"t","body":"Closes #3"}\nEOF`]) assert.equal(s.pr(command), 2, command);
 });
 
-test('an answer may be the paragraph under its label', t => {
+test('a call that opens no PR is let through in silence', t => {
+  const { status, stderr } = proving(t, '').hook('Bash', { command: 'ls' });
+  assert.deepEqual([status, stderr], [0, '']);
+});
+
+test('an answer may be the paragraph under its label, or a list of links', t => {
+  assert.equal(proving(t, proof({ text: '\n- https://example.com/guide.md' })).pr('gh pr ready 5'), 0);
   const body = proof().replace(/Also reads this: /, '**Also reads this:**\n\n').replace(/Text about it: /, '### Text about it:\n\n');
   assert.equal(proving(t, body).pr('gh pr ready 5'), 0);
   assert.equal(proving(t, 'A ```fence``` in a line\n' + body).pr('gh pr ready 5'), 0);

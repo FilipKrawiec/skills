@@ -145,7 +145,7 @@ function answerTo(question, lines) {
   const said = [lines[at].replace(label, '')];
   for (let i = at + 1, blank = false; i < lines.length && !label.test(lines[i]) && !/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i]); i++) {
     if (!lines[i].trim()) blank = true;
-    else if (/^\W*(?:Generated (?:with|by)\b|Co-Authored-By:|https?:\S+$)/i.test(lines[i])) break;
+    else if (/^[\s_*🤖]*(?:Generated (?:with|by)\b|Co-Authored-By:|https?:\S+$)/iu.test(lines[i])) break;
     else if (blank && said.some(line => line.replace(/\W/g, '')) && !/^\s*(?:[-*+]|\d+[.)])\s/.test(lines[i])) break;
     else { said.push(lines[i]); blank = false; }
   }
@@ -285,13 +285,16 @@ function readying(command) {
 }
 
 // The body a command gives the PR it opens; undefined where only the shell knows it. `file` is what it reads the body from.
-const DOCS = /([^\n]*)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n\s*\3\b/g;
+const DOCS = /^([^\n]*?)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n\s*\3\b/gm;
 function givenBody(before, call, file, text) {
-  const written = file && [...before.matchAll(DOCS)].filter(m => `${m[1]} ${m[4]}`.match(new RegExp(`>\\s*${WORD}`))?.slice(1).includes(file)).at(-1);
-  if (written) return written[5];
+  const literalDoc = m => (m[2] || !/[$`]/.test(m[5]) ? m[5] : undefined);
+  const into = m => `${m[1]} ${m[4]}`.match(new RegExp(`>\\s*${WORD}`))?.slice(1).includes(file);
+  const writes = file ? [...before.matchAll(DOCS)].filter(into) : [];
+  // A file made in steps, or by a script, is the shell's to know.
+  if (writes.length || (file && before.includes(`>> ${file}`))) return writes.length === 1 && /\bcat\b/.test(writes[0][1]) && !before.includes('>>') ? literalDoc(writes[0]) : undefined;
   if (text !== null) return text;
   const docs = [...call.matchAll(DOCS)];
-  if (docs.length) return docs.length === 1 ? docs[0][5] : undefined;
+  if (docs.length) return docs.length === 1 && !/\b(?:python3?|node|jq)\b/.test(docs[0][1]) ? literalDoc(docs[0]) : undefined;
   const m = call.match(/\s(?:--body[ =]|-b ?|(?:-f|-F|--field|--raw-field)[ =]body=)(?:"((?:\\[^]|[^"\\])*)"|'([^']*)')/) ??
     call.match(/\s(?:-f|-F|--field|--raw-field)[ =](?:"body=((?:\\[^]|[^"\\])*)"|'body=([^']*)')/);
   if (!m || (m[1] && /(?<!\\)[$`]/.test(m[1]))) return undefined;
@@ -340,7 +343,7 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
     const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`) ?? shown(name)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
     checkSize(body, existingDir(dir), { base: literal(base), head: literal(head), commits: staging(before) });
     const given = givenBody(before, pr.call, file, text);
-    const input = pr.api && /\s--input\b/.test(pr.call), json = input && given ? readJson(given) : {}, own = input ? json.body : given;
+    const asJson = pr.api && /\s--input\b/.test(pr.call), json = asJson && given ? readJson(given) : {}, own = asJson ? json.body : given;
     const draft = pr.api ? json.draft === true || new RegExp(`\\s${FIELD}draft=["']?true\\b`).test(pr.call) : /\s(?:--draft(?!=false)|-[a-zA-Z]*d[a-zA-Z]*)(?=[\s)="'`]|$)/.test(pr.plain);
     const target = pr.api ? pr.call.match(/repos\/([\w.-]+\/[\w.-]+)\/pulls/)?.[1] : pr.call.match(/\s(?:-R|--repo)[\s=]["']?([\w.-]+\/[\w.-]+)/)?.[1];
     if (!draft && own !== undefined) checkProof(existingDir(dir), { body: own, repo: target });
