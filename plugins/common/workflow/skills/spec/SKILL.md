@@ -8,7 +8,11 @@ allowed-tools: Read Bash(gh:*,git:*)
 
 Search open and recently closed issues before creating one; comment on a match instead of filing a duplicate. Own issue semantics under a trusted direct owner request or matching approved milestone; the owner decides epic outcomes only, and routine refinement needs no per-story approval.
 
-The `lane:owner` label (the lane label) marks an issue the owner must take part in, for a reserved decision, a credential or a device; the loop skips it and takes every other issue.
+AFK is the default: agents take every issue without the `lane:owner` label (the lane label), and the loop skips the ones with it. The label means the next step can only be done by the owner, and the issue names that step on a line starting `Owner step:`; when you can't name one, the issue is AFK. Remove the label once the step is done.
+
+- **Owner:** a product, cost or account decision, a credential, or a manual test that needs a person. A manual test keeps `check:manual` beside it, which says it blocks nothing.
+- **Prototype:** AFK while it is built; owner once there is something to try and one clear question.
+- **Never owner:** a technical failure, such as a red check, a rejected review or a stuck PR.
 
 ## Product judgment
 

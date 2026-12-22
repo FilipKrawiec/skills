@@ -10,7 +10,7 @@ Speed of feedback beats rigour here. A prototype is evidence for a decision, nev
 
 ## 1. Frame
 
-State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. File a short issue for the question first (on the board, per `build`); no PR.
+State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. File a short issue for the question first (on the board, per `build`); no PR. It is AFK while you build; when the owner is away and a round is ready to try, add `lane:owner` with an `Owner step:` line saying what to open and the one question to answer, and remove it when they have answered.
 
 **Exit gate:** the question is written down.
 
