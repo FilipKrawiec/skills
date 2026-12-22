@@ -18,6 +18,8 @@ Use the project's delivery controls; invent no pipeline. Observe the merged arti
 
 Manual tests have their step here, after the merge. File what the merged PR lists under `## Manual checks` as one issue labelled `check:manual`, unless the project's queue already did, and carry on: it holds no merge, no other issue and no epic. Whoever has the hardware or the ear records each result there; a failure becomes its own bug.
 
+Where the work merged behind a feature flag, a check holds the switch instead of the merge. File one issue to switch the flag on and then remove it, unless one is open, or flags pile up: on for the tester while a check is outstanding, then for everyone once the checks pass and the last slice has merged. Switching it on in production needs the owner's approval. When it has run for everyone without a fault, a clean-up PR removes the flag and the old path and closes that issue.
+
 ## 3. Finalize
 
 Once the artifact is deployed and accepted:
