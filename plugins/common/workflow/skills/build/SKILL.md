@@ -37,9 +37,27 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 - **Shut down what the session booted.** A session that boots or attaches a simulator or emulator (a build-and-run check, a live-view panel) shuts down that device before it ends its turn with no run left on it, and never one a dev run of the owner's or another session's run still uses; list booted devices first (`xcrun simctl list devices booted`) and stop only your own. Only the loop cleans up after a session, so an interactive session that skips this leaves idle devices holding memory and CPU for days.
 - **Fix a flaky test now** in its own PR; a rerun is never the fix.
 
+### Hand over
+
+The same gaps come back in review: a criterion nothing in the product reaches or no test proves, another reader of the changed state left behind, text left untrue. Find them before the PR leaves draft, and write what you found in its body; with `require_proof=1` in `.agents/issue-gate` the gate refuses to mark it ready without:
+
+```markdown
+## Proof
+| Criterion | Reached from | Fails without it |
+| --- | --- | --- |
+| <the issue's words, one row each> | <the screen, command or call where the running product gets there> | <the test you saw fail with the code taken out, or the named evidence> |
+
+Also reads this: <each other caller, screen, saved state, undo or restart that meets the change, and what it does now>
+Text about it: <each help, guide, comment or tool description that names it, found by search and true now>
+```
+
+Quote each criterion whole: a reworded one hides the half that is missing. A row you can't fill is work left: finish it, or return the criterion to `spec`.
+
 ## 3. Verify
 
 Where `AGENTS.md` says the project's queue reviews and merges, label a PR whose merge is the owner's own step `lane:owner`, then mark the finished PR ready and stop there: leaving draft is what queues it, so start no review or auto-merge and set no queue label yourself, and act on what the queue reports ([merge-queue.md](references/merge-queue.md) for building or changing such a queue). Where it names only a review command, run it once checks pass; it picks the reviewer and posts the verdict, so start none. Elsewhere a fresh session, never the committer, reviews the head, in one pass:
+
+The author's `## Proof` is a claim, not evidence, and no list of what to look at: judge the change itself.
 
 1. Run the result and judge it against the outcome as the user experiences it, plainly and specifically, with the internals held to the standard of the surface; then trace each criterion to production code and to a test that fails without it (when in doubt, remove the code and run that test). New behaviour without a real test is a Blocker; so is an [inventory](../spec/references/inventory.md) row this PR delivers without passing evidence, or a settled row's test expectation changed without the owner's quoted word.
 2. Check correctness: edge cases, failure paths, security, data loss, outside callers, slow patterns.
