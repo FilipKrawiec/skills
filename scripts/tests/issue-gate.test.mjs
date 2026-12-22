@@ -17,7 +17,7 @@ function scratch(t, state = {}, { gated = true, limits = '' } = {}) {
   git('init', '-q', '-b', 'work');
   if (gated) writeFileSync(join(repo, '.agents/issue-gate'), limits);
   writeFileSync(join(repo, '.gitignore'), 'ignored.txt\n');
-  const s = { state: 'OPEN', board: '7 o', items: [{}], ...state };
+  const s = { state: 'open', board: '7 o', items: [{}], ...state };
   writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
 const a = process.argv.slice(2), s = ${JSON.stringify(s)};
 if (a[0] === 'project' && s.cardFails) process.exit(1);
@@ -25,8 +25,10 @@ else if (a[0] === 'project') require('fs').appendFileSync(${JSON.stringify(log)}
 else if (a[0] === 'repo') console.log(s.board);
 else if (s.fails || (a[0] === 'pr' && !s.pr)) process.exit(1);
 else if (a[0] === 'pr') console.log(s.pr);
-else if (a[0] === 'api') s.open ? console.log(JSON.stringify(s.open)) : process.exit(1);
-else console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', projectItems: s.items, labels: s.labels ?? [] }));
+else if (a[0] === 'api' && /pulls/.test(a[1])) s.open ? console.log(JSON.stringify(s.open)) : process.exit(1);
+else if (a[0] === 'api') console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', labels: s.labels ?? [] }));
+else if (s.noGraphql) process.exit(1);
+else console.log(JSON.stringify({ projectItems: s.items }));
 `);
   chmodSync(join(bin, 'gh'), 0o755);
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
@@ -48,7 +50,7 @@ test('an edit on a branch with no issue is refused; `start` records the issue, m
 });
 
 test('a closed issue starts nothing', t => {
-  const s = scratch(t, { state: 'CLOSED' });
+  const s = scratch(t, { state: 'closed' });
   assert.equal(s.start('12').status, 2);
   assert.equal(s.edit(), 2);
 });
@@ -116,12 +118,13 @@ test('at max_open_prs `start` refuses new work and names the open PRs, and recor
   assert.match(refused.stderr, /2 PRs are open and this project's limit is 2: #1, #2/);
   assert.equal(s.edit(), 2);
   assert.equal(s.log(), '');
+  assert.equal(scratch(t, { open: [open(1), open(2)], noGraphql: true }, { limits: 'max_open_prs=2\n' }).start('12').status, 2);
 });
 
 test('a bug, the PR of this branch, PRs that wait for the owner, an unreadable list and no limit all let `start` through', t => {
   const limits = 'max_open_prs=2\n', full = [open(1), open(2)];
   for (const [state, options] of [
-    [{ open: full, labels: [{ name: 'type:bug' }] }, { limits }],
+    [{ open: full, labels: ['type:bug'] }, { limits }],
     [{ open: [open(1), open(2, 'work')] }, { limits }],
     [{ open: [open(1), open(2, 'x', ['lane:owner']), open(3, 'y', ['review:hold'])] }, { limits }],
     [{}, { limits }],
@@ -130,14 +133,14 @@ test('a bug, the PR of this branch, PRs that wait for the owner, an unreadable l
 });
 
 // The branch adds `lines` lines to what origin/main holds.
-function changed(t, lines, limits = 'max_open_prs=4\nmax_changed_lines=10\n') {
+function changed(t, lines, { limits = 'max_open_prs=4\nmax_changed_lines=10\n', committed = true } = {}) {
   const s = scratch(t, {}, { limits });
   const commit = m => s.git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qam', m);
   s.git('add', '-A'); commit('base');
   s.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   s.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   writeFileSync(join(s.repo, 'a.txt'), 'x\n'.repeat(lines));
-  s.git('add', '-A'); commit('work');
+  if (committed) { s.git('add', '-A'); commit('work'); }
   return s;
 }
 
@@ -151,9 +154,56 @@ test('a PR over max_changed_lines is refused unless its body says why it cannot 
   assert.equal(big.pr('gh pr create --body "Closes #3\nSize:"'), 2);
   assert.equal(big.pr('gh pr create --body-file "$B"'), 0);
   assert.equal(changed(t, 10).pr('gh pr create --body "Closes #3"'), 0);
-  assert.equal(changed(t, 11, '').pr('gh pr create --body "Closes #3"'), 0);
+  assert.equal(changed(t, 11, { limits: '' }).pr('gh pr create --body "Closes #3"'), 0);
 });
 
 test('`start` names the size limit while the work can still be split', t => {
   assert.match(scratch(t, {}, { limits: 'max_changed_lines=1500\n' }).start('12').stdout, /under 1500 changed lines/);
+});
+
+test('the size limit holds without origin/HEAD, through REST, before the commit and with a body file still to be written', t => {
+  const bare = changed(t, 11);
+  bare.git('symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
+  assert.equal(bare.pr('gh pr create --body "Closes #3"'), 2);
+  const rest = 'gh api repos/o/r/pulls -f title=t -f head=work -f base=main';
+  assert.equal(bare.pr(`${rest} -f body="Closes #3"`), 2);
+  assert.equal(bare.pr(`n=$(gh api "repos/o/r/pulls" \\\n  -f title=t -f body="Closes #3" --jq .number)`), 2);
+  writeFileSync(join(bare.repo, 'body.md'), 'Closes #3\n\nSize: one generated file\n');
+  assert.equal(bare.pr(`${rest} -F body=@body.md`), 0);
+  assert.equal(bare.pr("cat > new.md <<'EOF'\nCloses #3\nEOF\ngh pr create --body-file new.md"), 2);
+  assert.equal(bare.pr("cat > new.md <<'EOF'\nCloses #3\nSize: generated\nEOF\ngh pr create --body-file new.md"), 0);
+
+  const pending = changed(t, 11, { committed: false });
+  assert.equal(pending.pr('git add -A && git commit -m x && git push && gh pr create --body "Closes #3"'), 2);
+  assert.equal(pending.git('status', '--porcelain'), '?? a.txt');
+  assert.equal(pending.pr('gh pr create --body "Closes #3"'), 0);
+});
+
+test('REST calls that open no PR are left alone; one that closes no issue is refused', t => {
+  const s = scratch(t);
+  for (const allowed of ['gh api "repos/o/r/pulls?state=open"', 'gh api repos/o/r/pulls', 'gh api -X GET repos/o/r/pulls -f state=open',
+    'gh api repos/o/r/pulls/3 -f body=x', 'gh api repos/o/r/issues -f body="see repos/o/r/pullsx"']) assert.equal(s.pr(allowed), 0, allowed);
+  assert.equal(s.pr('gh api repos/o/r/pulls -f title=t -f body=none'), 2);
+});
+
+test('the size is measured from the base and head the PR names', t => {
+  const s = changed(t, 11);
+  s.git('update-ref', 'refs/remotes/origin/stack', 'HEAD');
+  s.git('update-ref', 'refs/heads/small', 'refs/remotes/origin/main');
+  assert.equal(s.pr('gh pr create --base stack --body "Closes #3"'), 0);
+  assert.equal(s.pr('gh pr create --head small --body "Closes #3"'), 0);
+  assert.equal(s.hook('mcp__github__create_pull_request', { body: 'Closes #3', base: 'stack', head: 'work' }).status, 0);
+  assert.equal(s.pr('gh pr create --base main --head work --body "Closes #3"'), 2);
+});
+
+test('a `Size:` label may carry markup', t => {
+  const s = changed(t, 11);
+  for (const line of ['**Size:** generated', '- **Size**: generated']) assert.equal(s.pr(`gh pr create --body "Closes #3\n${line}"`), 0, line);
+});
+
+test('`start` reads a limit written with spaces and warns about a line that sets none', t => {
+  assert.equal(scratch(t, { open: [open(1)] }, { limits: '# ours\nmax_open_prs = 1\n' }).start('12').status, 2);
+  const s = scratch(t, {}, { limits: 'max_open_prs=four\n' }).start('12');
+  assert.equal(s.status, 0);
+  assert.match(s.stderr, /max_open_prs=four/);
 });
