@@ -74,6 +74,7 @@ findings" ;;
     printf '%s' "$prompt" > "$AGENT_LOG.implementer-prompt"
     echo "implementer issue=$issue args=$*" >> "$AGENT_LOG"
     [ -n "$FAKE_LEAK" ] && printf 'simulator SIM-%s\\nemulator emulator-%s\\n' "$issue" "$issue" >> "$FAKE_LEAK"
+    [ -n "$FAKE_OWNER_MERGE" ] && { jq --arg i "$issue" '.issues[$i].labels += [{name: "lane:owner"}]' "$GH_STATE" > "$GH_STATE.new" && mv "$GH_STATE.new" "$GH_STATE"; }
     [ -n "$FAKE_SLEEP" ] && sleep "$FAKE_SLEEP"
     [ -n "$FAKE_ONCE" ] && [ -e "$AGENT_LOG.once" ] && { echo "cost: 0.25"; exit 0; }
     touch "$AGENT_LOG.once"
@@ -201,16 +202,27 @@ test('a session whose usage cannot be read is recorded as unreported, never as z
   }
 });
 
-test('AUTO_MERGE=0, or the owner label on the slice, leaves the ready PR for the owner to merge', t => {
+test('AUTO_MERGE=0, or the owner label put on the slice while it is built, leaves the ready PR for the owner to merge', t => {
   const off = scratch(t);
   assert.equal(off.run(['100'], { AUTO_MERGE: '0' }).status, 0);
   assert.equal(off.gh().merges, undefined);
   assert.deepEqual(off.gh().prs.map(p => p.ready), [true, true]);
-  const lane = scratch(t, { subIssues: [201], issues: { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'lane:owner' }] } } });
-  const r = lane.run();
+  const lane = scratch(t, { subIssues: [201] });
+  const r = lane.run(['100'], { FAKE_OWNER_MERGE: '1' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(lane.gh().merges, undefined);
   assert.match(r.stdout, /PR #301 waits for the owner to merge/);
+});
+
+test('a slice labelled lane:owner is skipped: no session, branch or PR, and what it blocks waits while the rest is delivered', t => {
+  const issue = (number, labels = []) => ({ number, title: `slice ${number}`, body: 'Do it', state: 'open', labels: labels.map(name => ({ name })) });
+  const { run, gh, log } = scratch(t, { subIssues: [201, 202, 203], issues: { 100: issue(100), 201: issue(201, ['lane:owner', 'check:manual']), 202: issue(202), 203: issue(203) }, blockedBy: { 202: [201] } });
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /skipped #201: lane:owner, its next step is the owner's/);
+  assert.match(r.stdout, /not delivered: #202/);
+  assert.deepEqual(log().map(l => l.split(' ').slice(0, 2).join(' ')), ['implementer issue=203', 'reviewer pr=301']);
+  assert.deepEqual(gh().prs.map(p => p.head), ['loop/203']);
 });
 
 test('the recipe body names no claude-only flag: they live in the per-role argument variables', () => {
@@ -281,7 +293,7 @@ test('only a line that starts with problem: is a report: mid-line text and the e
   }
 });
 
-test('a reviewer that never approves leaves the PR labelled after one fix round, and the loop stops on that slice', t => {
+test('a reviewer that never approves leaves the PR a draft without the owner label after one fix round, and the loop stops on that slice', t => {
   const { run, gh, log } = scratch(t);
   const r = run(['100'], { FAKE_VERDICT: 'changes' });
   assert.notEqual(r.status, 0);
@@ -289,16 +301,16 @@ test('a reviewer that never approves leaves the PR labelled after one fix round,
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'reviewer', 'implementer', 'reviewer']);
   const [pr, ...rest] = gh().prs;
   assert.deepEqual(rest, [], 'the second slice is never started');
-  assert.deepEqual([pr.ready, pr.labels], [false, ['lane:owner']]);
+  assert.deepEqual([pr.ready, pr.labels], [false, []]);
 });
 
-test('a failing required check blocks the review: the fix round runs, the PR is labelled and no reviewer ran', t => {
+test('a failing required check blocks the review: the fix round runs, the PR gets no owner label and no reviewer ran', t => {
   const { run, gh, log, prompt } = scratch(t, { requiredChecks: ['verify'], checksFail: true });
   const r = run(['100'], { REQUIRED_CHECKS: '' });
   assert.notEqual(r.status, 0);
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'implementer']);
   assert.match(prompt('implementer'), /The required check failed on this head; fix it\.\n\nLoop contract/, 'with no readable log the fix task is the plain one');
-  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, ['lane:owner']]);
+  assert.deepEqual([gh().prs[0].ready, gh().prs[0].labels], [false, []]);
 });
 
 test('on a failed required check the fix task carries the tail of the failed job\'s log, without escape codes, and FAILURE_LOG_CMD\'s output', t => {
@@ -416,7 +428,7 @@ test('a fix round that makes no new commit stops at once without judging the sam
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /stopped on #201: no fix commit/);
   assert.deepEqual(log().map(l => l.split(' ')[0]), ['implementer', 'reviewer', 'implementer']);
-  assert.deepEqual(gh().prs[0].labels, ['lane:owner']);
+  assert.deepEqual(gh().prs[0].labels, []);
 });
 
 test('rerunning the loop resumes a slice: its worktree, branch and PR are reused', t => {
@@ -628,13 +640,13 @@ test('QUEUE_OWNS_REVIEW: a pushed slice is marked ready for the queue, with no r
   assert.equal(gh().merges, undefined);
 });
 
-test('QUEUE_OWNS_REVIEW: an owner slice is ready only with its owner label, and stays a draft when the label fails', t => {
-  const lane = { subIssues: [201], issues: { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'lane:owner' }] } } };
+test('QUEUE_OWNS_REVIEW: a slice whose merge is the owner\'s is ready only with its owner label, and stays a draft when the label fails', t => {
+  const lane = { subIssues: [201] };
   const labelled = scratch(t, lane);
-  assert.equal(labelled.run(['100'], { QUEUE_OWNS_REVIEW: '1' }).status, 0);
+  assert.equal(labelled.run(['100'], { QUEUE_OWNS_REVIEW: '1', FAKE_OWNER_MERGE: '1' }).status, 0);
   assert.deepEqual([labelled.gh().prs[0].ready, labelled.gh().prs[0].labels], [true, ['lane:owner']]);
   const failing = scratch(t, { ...lane, labelFails: true });
-  const r = failing.run(['100'], { QUEUE_OWNS_REVIEW: '1' });
+  const r = failing.run(['100'], { QUEUE_OWNS_REVIEW: '1', FAKE_OWNER_MERGE: '1' });
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /stays a draft: it could not be labelled lane:owner/);
   assert.equal(failing.gh().prs[0].ready, false);
@@ -763,7 +775,7 @@ test('a slice chosen after a wait starts from the default branch that its blocke
   assert.equal(git(work, 'rev-list', '--count', 'origin/main..loop/202').trim(), '1', 'it carries none of its blocker\'s commits');
 });
 
-test('an owner-lane slice is labelled lane:owner on its PR without a QUEUE_CMD too, so it never holds the next slice', t => {
+test('a slice whose merge is the owner\'s is labelled lane:owner on its PR without a QUEUE_CMD too, so it never holds the next slice', t => {
   const { run, gh } = scratch(t, { blockedBy: {} });
   const r = run(['100'], { MAX_OPEN_PRS: '1', AUTO_MERGE: '0', POLL_SECS: '0', DRAIN_SECS: '1' }, { timeout: 30000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -802,9 +814,8 @@ test('the QUEUE_CMD drain ends at once when no PR is queued, though a lane:owner
   assert.equal(gh().prs[0].merged, undefined, 'the owner-lane PR waits for the owner');
 });
 
-test('QUEUE_CMD: an owner-lane slice, or an AUTO_MERGE=0 run, is labelled lane:owner, so the queue promotes it but never merges it', t => {
-  const lane = { subIssues: [201], issues: { 100: { number: 100, title: 'epic', body: '', state: 'open' }, 201: { number: 201, title: 'first', body: 'Do first', state: 'open', labels: [{ name: 'lane:owner' }] } } };
-  for (const [state, extra] of [[lane, {}], [{ subIssues: [201] }, { AUTO_MERGE: '0' }]]) {
+test('QUEUE_CMD: a slice whose merge is the owner\'s, or an AUTO_MERGE=0 run, is labelled lane:owner, so the queue promotes it but never merges it', t => {
+  for (const [state, extra] of [[{ subIssues: [201] }, { FAKE_OWNER_MERGE: '1' }], [{ subIssues: [201] }, { AUTO_MERGE: '0' }]]) {
     const { run, gh } = scratch(t, state);
     const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0', DRAIN_SECS: '5', ...extra }, { timeout: 30000 });
     assert.equal(r.status, 0, r.stdout + r.stderr);

@@ -29,7 +29,7 @@ The bar is pixel parity. Each row needs three images: the reference, the deliver
 - Identical data: the same records, names and counts, and the same live values, such as a progress bar at the same point. Seed both from one throwaway fixture that never merges, and hold moving values and animations still so two captures of one build do not differ.
 - Make the diff with an image comparison tool that counts differing pixels, never by eye. A row passes at zero.
 - Mask only what neither build controls, such as the system clock, and name each mask.
-- A reference drawn outside the product cannot reach zero. Each story delivering its rows carries `lane:owner`: show the build beside it, enlarged, with the same items, values and states, the lit ones included, and list every remaining difference with its reason for the owner to accept before the merge.
+- A reference drawn outside the product cannot reach zero. Each story delivering its rows is AFK while it is built. Then show the build beside the reference, enlarged, with the same items, values and states, the lit ones included, list every remaining difference with its reason, and put `lane:owner` on the PR before it is marked ready (in the loop, run the story with `AUTO_MERGE=0`): the owner accepts them before the merge.
 - Compare with the reference, never with the product as it was.
 - Any other difference is fixed, or accepted by the owner and recorded in the row.
 - A behaviour a still cannot show takes the same steps in both, captured and diffed at each step.

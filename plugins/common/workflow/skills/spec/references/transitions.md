@@ -8,8 +8,8 @@ Add a fenced `scope` JSON packet (see the example; a trailing `/` covers a subtr
 
 | Actor | Transition | Condition and consequence |
 | --- | --- | --- |
-| Owner's session | add `lane:owner` | Owner participation required; record what agents can prepare. |
-| Owner's session | remove `lane:owner` | Participation resolved and authority covers the rest; ready and unblocked goes to Todo. |
+| Any session | add `lane:owner` | Only the owner can do the next step, and what agents can prepare is done; name it on an `Owner step:` line. Never for a technical failure. |
+| Any session | remove `lane:owner` | The owner has done the step, or the label sits on a technical failure; ready and unblocked goes to Todo. |
 | Loop | add `state:started` | Exclusive assignment; In progress. |
 | Loop | remove `state:started` | PR marked ready (Review; the open PR still excludes reassignment), or work completed, returned or reverted (record evidence or replan). |
 | Owner's session | close a slice | Merged evidence proves its criteria; Done. |
@@ -18,7 +18,7 @@ Add a fenced `scope` JSON packet (see the example; a trailing `/` covers a subtr
 
 Temporary dependency, CI, capability or owner waits keep the labels, milestone and assignment: record cause, actor, resume condition and evidence, and never overwrite active claims. With a board, status follows [board-status.md](board-status.md).
 
-**Exit gate:** one type and milestone, `lane:owner` only where the owner takes part, with waits and actors explicit.
+**Exit gate:** one type and milestone, `lane:owner` only where the issue names the owner's next step, with waits and actors explicit.
 
 ## Record
 
