@@ -29,6 +29,7 @@ Follow `tdd` and `architecture`, then the fix command (`AGENTS.md`), then commit
 - **CI is the gate.** Where CI runs verify, don't run it or its affected tests locally (`tdd` Gate); without CI, run it once.
 - **The fix command owns formatting and autofixable lint;** report what it can't resolve.
 - **One PR per finished outcome.** Each push restarts CI, so push once the outcome is complete and its focused tests pass; split only where `spec` says. File anything beyond it as a follow-up issue.
+- **Wait on CI cheaply.** The API quota is shared by every session on the token; one watcher per PR, never `gh run watch` (it polls every 3 s), `gh pr checks <pr> --watch --interval 60` or a long background wait instead of a short sleep loop; read `gh api rate_limit` (free) before a long wait and sleep to its reset when under 300 calls remain.
 - **A PR under check takes only its fixes,** in one push; a new ask gets a new PR.
 - **Every PR closes its own issue** with `Closes #<N>` first in the body; a PR delivering one part closes a sub-issue. Exceptions: an epic, an issue closed as not planned or a duplicate, a prototype branch (`prototype`).
 - **Use only the issue's named device.** Run, install or test on the hardware or simulator its Device field names, never another, and never replace a build the owner is using on hardware; if hardware is named and held by the owner, stop and report instead of using it.

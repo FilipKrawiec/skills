@@ -45,7 +45,7 @@ loop epic dry='':
       for e in $ed; do trusted "$e" || return 1; done; }
     reviewer_args() { local f p # the strong tier for a path in the gated-paths file, else the standard tier
       for f in $(gh pr diff "$1" --name-only); do for p in $(grep -v '^#' "$GATED_PATHS_FILE" 2>/dev/null); do [[ $f == $p* ]] && { echo "$REVIEWER_ARGS_STRONG"; return; }; done; done; echo "$REVIEWER_ARGS"; }
-    [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }; COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }
+    [ -n '{{dry}}' ] && { reviewer_args '{{dry}}'; exit; }; COSTS=(); LOG=''; PR=''; say() { echo "$*"; LOG+="- $*"$'\n'; }; budget() { local r left reset; r=$(gh api rate_limit --jq '[.resources.core,.resources.graphql]|min_by(.remaining)|"\(.remaining) \(.reset)"' 2>/dev/null) || return 0; read -r left reset <<<"$r"; [[ $left =~ ^[0-9]+$ && $reset =~ ^[0-9]+$ ]] || return 0; [ "$left" -ge "${API_FLOOR:-300}" ] && return 0; say "API budget down to $left: waiting for its reset"; left=$((reset - $(date +%s) + 5)); sleep $((left > 5 ? left : 5)); }; nap() { budget; sleep "${POLL_SECS:-30}"; }
     read -r BN BO < <(gh repo view --json projectsV2 --jq '.projectsV2.Nodes[0]|select(.)|"\(.number) \(.resourcePath|split("/")[2])"' 2>/dev/null) # the first linked board, if any
     card() { local u; [ -n "${BN:-}" ] || return 0; u=$(gh issue view "$n" --json url --jq .url) && gh project item-add "$BN" --owner "$BO" --url "$u" >/dev/null 2>&1 \
       && gh project item-edit "$BN" --owner "$BO" --url "$u" --field Status --value "$1" >/dev/null 2>&1 || say "board: card #$n not moved to $1"; } # never stops the loop
@@ -72,16 +72,16 @@ loop epic dry='':
     checks() { local i b n=${CHECK_POLLS:-60} end=$((SECONDS+${CHECK_WAIT_SECS:-3600})) # 0 passed, 1 failed, 2 none reported; a required check is watched; with none known only the $VERIFY_CHECK check counts
       if [ -z "${REQ//[$' \n']/}" ]; then local_gate && { (cd "$WT" && $VERIFY_CMD) >/dev/null 2>&1; return; } # REQUIRED_CHECKS=none: no CI, the local gate
         for ((i=0; i<n; )); do b=$(gh pr checks "$PR" --json name,bucket --jq '.[]|select(.name==env.VERIFY_CHECK)|.bucket' 2>/dev/null | head -1)
-          case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) [ "$SECONDS" -lt "$end" ] || return 2; busy || i=$((i+1));; esac; sleep "${POLL_SECS:-5}"; done; return 2; fi
-      for ((i=0; ; )); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; busy || i=$((i+1)); [ "$i" -lt "$n" ] && [ "$SECONDS" -lt "$end" ] || return 2; sleep "${POLL_SECS:-5}"; done
-      gh pr checks "$PR" --required --watch >/dev/null 2>&1; }
+          case $b in pass) return 0;; fail|cancel) return 1;; pending) ;; *) [ "$SECONDS" -lt "$end" ] || return 2; busy || i=$((i+1));; esac; nap; done; return 2; fi
+      for ((i=0; ; )); do [ "$(gh pr checks "$PR" --required --json name --jq length 2>/dev/null || echo 0)" != 0 ] && break; busy || i=$((i+1)); [ "$i" -lt "$n" ] && [ "$SECONDS" -lt "$end" ] || return 2; nap; done
+      gh pr checks "$PR" --required --watch --interval "${WATCH_SECS:-60}" >/dev/null 2>&1; }
     in_ci() { gh pr list --state open --limit 200 --json number,statusCheckRollup --jq '[.[]|select(any(.statusCheckRollup[]?; (.name // .context)==env.VERIFY_CHECK and ((.status // .state) | IN("QUEUED","IN_PROGRESS","PENDING","WAITING","REQUESTED"))))]|length' 2>/dev/null || echo 0; }; resources() { [ -z "${RESOURCES_CMD:-}" ] || { bash -c "$RESOURCES_CMD" 2>/dev/null; return 0; }; ! command -v xcrun >/dev/null || xcrun simctl list devices 2>/dev/null | grep -E '\((Booted|Booting)\)' | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sed 's/^/simulator /'; ! pgrep -x adb >/dev/null || adb devices 2>/dev/null | awk '/^emulator-[0-9]+/{print "emulator " $1}'; } # `<kind> <id>` per running simulator or emulator; adb is asked only if its server runs, so listing starts none
     trim() { sed -E $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' | tail -n "${FAILURE_LOG_LINES:-150}"; }; faillog() { local r l q='' # for the fix task, as the implementer may have no gh: the failed check's log, then FAILURE_LOG_CMD's pointer (run here with PR set)
       [ -z "${REQ//[$' \n']/}" ] || q=--required; l=$(for r in $(Q=$q gh pr checks "$PR" $q --json name,bucket,link --jq '.[]|select((.bucket=="fail" or .bucket=="cancel") and (env.Q!="" or .name==env.VERIFY_CHECK))|.link' 2>/dev/null | grep -oE 'runs/[0-9]+' | cut -d/ -f2 | sort -u); do gh run view "$r" --log-failed 2>/dev/null; done | trim); [ -z "$l" ] || printf '\n\nThe failed job log (gh run view --log-failed), last %s lines:\n```\n%s\n```' "${FAILURE_LOG_LINES:-150}" "$l"
       [ -z "${FAILURE_LOG_CMD:-}" ] || { l=$(PR=$PR bash -c "$FAILURE_LOG_CMD" 2>&1 | trim); [ -z "$l" ] || printf '\n\nFAILURE_LOG_CMD (`%s`) printed:\n```\n%s\n```' "$FAILURE_LOG_CMD" "$l"; }; }
     ci_slot() { local c w='' # MAX_IN_CI > 0: wait until fewer than MAX_IN_CI open PRs have the $VERIFY_CHECK check queued or running
       [ "${MAX_IN_CI:-0}" -gt 0 ] 2>/dev/null || return 0
-      while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; sleep "${POLL_SECS:-5}"; done; }
+      while c=$(in_ci); [ "${c:-0}" -ge "$MAX_IN_CI" ]; do [ -n "$w" ] || { say "waiting: $c PRs in CI (MAX_IN_CI=$MAX_IN_CI)"; w=1; }; nap; done; }
     queue() { [ -z "$QUEUE_CMD" ] || bash -c "$QUEUE_CMD" || say "queue: QUEUE_CMD failed (exit $?)"; }; release() { [ -z "${RELEASE_CMD:-}" ] || { bash -c "$RELEASE_CMD" _ "$1" "$2"; return; }; case $1 in simulator) xcrun simctl shutdown "$2";; emulator) adb -s "$2" emu kill;; *) return 1;; esac >/dev/null 2>&1; }; reap() { local k i; while read -r k i; do [ -n "$i" ] || continue; release "$k" "$i" </dev/null && say "$1 left $k $i running; the loop stopped it" || say "$1 left $k $i running; the loop could not stop it"; done < <(comm -13 <(printf '%s\n' "$2" | sort -u) <(resources | sort -u)); } # queue: in the project directory, as this gh identity; a failure is only logged; release: stop one resource; reap: what session $1 left running: absent from the snapshot $2
     own() { gh label create "$OWNER_LABEL" >/dev/null 2>&1; gh pr edit "$PR" --add-label "$OWNER_LABEL" >/dev/null; } # the PR waits for the owner
     queued() { [ -n "$QUEUE_CMD" ] || return 1 # the approved PR stays a draft until the queue command merges it
@@ -96,7 +96,7 @@ loop epic dry='':
       gh issue view "$1" --json labels --jq '.labels[]?.name' | grep -qxF type:bug; }
     drain() { local c end # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
       [ -n "$QUEUE_CMD" ] || return 0; end=$((SECONDS+DRAIN_SECS)); while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
-        [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still queued after DRAIN_SECS=$DRAIN_SECS"; return; }; sleep "${POLL_SECS:-5}"; done; }
+        [ "$c" = 0 ] && return; [ "$SECONDS" -ge "$end" ] && { say "queue: $c PRs still queued after DRAIN_SECS=$DRAIN_SECS"; return; }; nap; done; }
     owner_lane() { [ "$AUTO_MERGE" != 1 ] || gh issue view "$n" --json labels --jq '.labels[]?.name' | grep -qxF "$OWNER_LABEL"; } # it waits for the owner's merge
     merge_pr() { # squash auto-merge pinned to the approved head; an owner-lane slice or AUTO_MERGE=0 waits for the owner
       if owner_lane; then own; say "PR #$PR waits for the owner to merge"
@@ -111,7 +111,7 @@ loop epic dry='':
         [ $ok = 1 ] && { room "$s" && { n=$s; break; }; held=$s; }; done
       [ -z "$n" ] && [ -n "$held" ] && { [ -n "$until" ] || { until=$((SECONDS+DRAIN_SECS)); echo "waiting before #$held: MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are open"; }
         [ "$SECONDS" -lt "$until" ] || { echo "stopped before #$held: MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are still open after DRAIN_SECS=$DRAIN_SECS; review, fix or merge them, then run again"; break; }
-        sleep "${POLL_SECS:-5}"; queue; continue; } # then choose again: what merged meanwhile changes the slice and its base
+        nap; queue; continue; } # then choose again: what merged meanwhile changes the slice and its base
       [ -z "$n" ] && break; until=''; queue; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
       git fetch -q origin || exit 1 # resume: an existing worktree, local branch or pushed branch is reused, and so is its PR
       if [ -d "$WT" ]; then :; elif git show-ref -q --verify "refs/heads/$BR"; then git worktree add -q "$WT" "$BR" || exit 1
