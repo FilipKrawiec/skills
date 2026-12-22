@@ -130,7 +130,7 @@ const answers = text => { const said = text.replace(/`[^`]+`/g, 'code').replace(
 // The lines under a heading, or under a bold label that stands as one, without fenced code.
 function section(text, title) {
   let fenced = false;
-  const lines = text.replace(/\r/g, '').split('\n').filter(line => { const fence = /^\s*(?:```|~~~)/.test(line); if (fence) fenced = !fenced; return !fence && !fenced; });
+  const lines = text.replace(/\r/g, '').split('\n').filter(line => { const fence = /^\s*(?:```[^`]*|~~~.*)$/.test(line); if (fence) fenced = !fenced; return !fence && !fenced; });
   const level = line => line.match(/^(#+)\s/)?.[1].length ?? (/^\*\*[^*]+\*\*:?\s*$/.test(line) ? 7 : 0);
   const at = lines.findIndex(line => level(line) && title.test(line));
   if (at < 0) return null;
@@ -138,14 +138,15 @@ function section(text, title) {
   return lines.slice(at + 1, end < 0 ? undefined : end);
 }
 
-// What follows a question: the rest of its line, the lines below it, and a list after a blank line. A footer is no answer.
+// What follows a question: the rest of its line or the first paragraph below it, and a list after a blank line. A footer is no answer.
 function answerTo(question, lines) {
   const label = /^\W*(?:Also reads this|Text about it)\W*?:/i, at = lines.findIndex(line => label.test(line) && line.toLowerCase().includes(question.toLowerCase()));
   if (at < 0) return '';
   const said = [lines[at].replace(label, '')];
   for (let i = at + 1, blank = false; i < lines.length && !label.test(lines[i]) && !/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(lines[i]); i++) {
     if (!lines[i].trim()) blank = true;
-    else if (blank && !/^\s*(?:[-*+]|\d+[.)])\s/.test(lines[i])) break;
+    else if (/^\W*(?:Generated (?:with|by)\b|Co-Authored-By:|https?:\S+$)/i.test(lines[i])) break;
+    else if (blank && said.some(line => line.replace(/\W/g, '')) && !/^\s*(?:[-*+]|\d+[.)])\s/.test(lines[i])) break;
     else { said.push(lines[i]); blank = false; }
   }
   return said.join('\n');
@@ -158,7 +159,7 @@ function unproved(body, issue) {
   // Backticked text may hold a `|`, which splits no cell there.
   const cells = line => line.replace(/`[^`]*`/g, code => code.replaceAll('|', '/')).trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim());
   const first = proof.findIndex(line => line.includes('|') && cells(line).every(cell => /^:?-+:?$/.test(cell))) + 1;
-  const last = proof.findIndex((line, i) => i >= first && !/^\s*\|/.test(line));
+  const last = proof.findIndex((line, i) => i >= first && !line.includes('|'));
   const rows = first ? proof.slice(first, last < 0 ? undefined : last).map(cells) : [];
   const wanted = Math.max(1, (section(issue, /criteria/i) ?? []).filter(line => /^[-*] \[[ x]\]/i.test(line)).length);
   if (rows.length < wanted) return `its Proof has ${rows.length} of the ${wanted} rows its issue's criteria need`;
@@ -257,7 +258,7 @@ function creation(command) {
     /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(found.plain) && !/(?:-X|--method)[ =]?GET\b/.test(found.plain));
 }
 
-// The PRs a command takes out of draft; one with neither number nor id is the branch's own.
+// The PRs a command takes out of draft; one with no number or id is the branch's own.
 function readying(command) {
   const plain = unquoted(command), whole = joined(command);
   const callAt = (index, from) => { const end = whole.slice(from).search(/[;&|)]|(?<!\\)\n/); return [index, end < 0 ? undefined : from + end]; };
@@ -275,16 +276,22 @@ function readying(command) {
     const span = callAt(m.index, m.index + m[0].length), call = command.slice(...span);
     const bare = plain.slice(...span).match(new RegExp(String.raw`\s()${path}(?=\s|$)`)) ?? call.match(new RegExp(String.raw`\s(["'])${path}\1(?=\s|$)`));
     if (bare) found.push({ index: m.index, number: bare[3], repo: bare[2] });
-    else if (/\sgraphql\b/.test(plain.slice(...span)) && /\bmarkPullRequestReadyForReview\b/.test(command.slice(m.index))) found.push({ index: m.index, id: command.slice(m.index).match(/\bPR_\w+/)?.[0] });
+    else if (/\sgraphql\b/.test(plain.slice(...span)) && /\bmarkPullRequestReadyForReview\b/.test(call)) {
+      const id = call.match(/\bPR_[\w-]+/)?.[0]; // one only the shell knows is not judged
+      if (id) found.push({ index: m.index, id });
+    }
   }
   return found;
 }
 
-// The body a command gives a PR it opens; undefined where only the shell knows it.
-function givenBody(command, call, text) {
+// The body a command gives the PR it opens; undefined where only the shell knows it. `file` is what it reads the body from.
+const DOCS = /([^\n]*)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n\s*\3\b/g;
+function givenBody(before, call, file, text) {
+  const written = file && [...before.matchAll(DOCS)].filter(m => `${m[1]} ${m[4]}`.match(new RegExp(`>\\s*${WORD}`))?.slice(1).includes(file)).at(-1);
+  if (written) return written[5];
   if (text !== null) return text;
-  const here = [...command.matchAll(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2\b/g)].map(m => m[3]).find(doc => CLOSES.test(doc));
-  if (here !== undefined) return here;
+  const docs = [...call.matchAll(DOCS)];
+  if (docs.length) return docs.length === 1 ? docs[0][5] : undefined;
   const m = call.match(/\s(?:--body[ =]|-b ?|(?:-f|-F|--field|--raw-field)[ =]body=)(?:"((?:\\[^]|[^"\\])*)"|'([^']*)')/) ??
     call.match(/\s(?:-f|-F|--field|--raw-field)[ =](?:"body=((?:\\[^]|[^"\\])*)"|'body=([^']*)')/);
   if (!m || (m[1] && /(?<!\\)[$`]/.test(m[1]))) return undefined;
@@ -332,11 +339,11 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
     const shown = name => (pr.api && unread ? command.match(new RegExp(`"${name}"\\s*:\\s*"([^"]+)"`))?.[1] : undefined);
     const [base, head] = pr.api ? ['base', 'head'].map(name => sent[name] ?? option(`${FIELD}${name}=["']?`) ?? shown(name)) : [option('--base[ =]|-B '), option('--head[ =]|-H ')];
     checkSize(body, existingDir(dir), { base: literal(base), head: literal(head), commits: staging(before) });
-    const given = givenBody(command, pr.call, pr.api ? sent.body ?? null : text);
-    const json = pr.api && given ? readJson(given) : {}; // `--input -` with its here-document
-    const draft = pr.api ? (sent.draft ?? json.draft) === true || new RegExp(`\\s${FIELD}draft=["']?true\\b`).test(pr.call) : /\s(?:--draft(?!=false)|-[a-zA-Z]*d[a-zA-Z]*)(?=[\s)="'`]|$)/.test(pr.plain);
+    const given = givenBody(before, pr.call, file, text);
+    const input = pr.api && /\s--input\b/.test(pr.call), json = input && given ? readJson(given) : {}, own = input ? json.body : given;
+    const draft = pr.api ? json.draft === true || new RegExp(`\\s${FIELD}draft=["']?true\\b`).test(pr.call) : /\s(?:--draft(?!=false)|-[a-zA-Z]*d[a-zA-Z]*)(?=[\s)="'`]|$)/.test(pr.plain);
     const target = pr.api ? pr.call.match(/repos\/([\w.-]+\/[\w.-]+)\/pulls/)?.[1] : pr.call.match(/\s(?:-R|--repo)[\s=]["']?([\w.-]+\/[\w.-]+)/)?.[1];
-    if (!draft && given !== undefined) checkProof(existingDir(dir), { body: json.body ?? given, repo: target });
+    if (!draft && own !== undefined) checkProof(existingDir(dir), { body: own, repo: target });
   } else if (tool?.endsWith('update_pull_request')) {
     const { owner, repo, body } = input;
     if (input.draft === false) checkProof(cwd, { body, number: String(input.pullNumber ?? input.pull_number ?? ''), repo: owner && repo && `${owner}/${repo}` });

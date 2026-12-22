@@ -344,6 +344,24 @@ test('the proof is asked only where the project asks, and never where `gh` canno
   assert.match(scratch(t, {}, { limits: 'require_proof=1' }).start('12').stdout, /leaves draft only with a `## Proof`/);
 });
 
+test('the body judged is the one the call sends, and one only the shell can build is not judged', t => {
+  const s = proving(t, 'Closes #3'), doc = text => `"$(cat <<'EOF'\n${text}\nEOF\n)"`;
+  const commit = `git commit -m ${doc('feat: x\n\nCloses #3')} && git push && `;
+  writeFileSync(join(s.repo, 'b.md'), 'Closes #3'); writeFileSync(join(s.repo, 'p.json'), JSON.stringify({ title: 't', body: 'Closes #3', draft: true }));
+  for (const command of [`${commit}gh pr create --title t --body ${doc(proof())}`, `git commit -F - <<'EOF'\nx\n\nCloses #3\nEOF\ngh pr create --title t --body '${proof()}'`,
+    `${commit}gh api repos/o/r/pulls -f title=t -f head=work -f body=${doc(proof())}`, `${commit}gh api repos/o/r/pulls --input - <<'EOF'\n{"title":"t","draft":true,"body":"Closes #3"}\nEOF`,
+    `${commit}gh pr create --body "$(cat proof.md)"`, 'gh api repos/o/r/pulls --input p.json',
+    `cat > b.md <<'EOF'\nCloses #3\nEOF\njq -Rs '{title:"t",head:"work",body:.,draft:true}' b.md | gh api repos/o/r/pulls --input -`,
+    `cat > b.md <<'EOF'\n${proof()}\nEOF\ngh pr create --title t --body-file b.md`, `gh api graphql -f query='{viewer{login}}'; grep -rn markPullRequestReadyForReview .`]) assert.equal(s.pr(command), 0, command);
+  for (const command of [`${commit}gh pr create --title t --body ${doc('Closes #3')}`, `gh api repos/o/r/pulls --input - <<'EOF'\n{"title":"t","body":"Closes #3"}\nEOF`]) assert.equal(s.pr(command), 2, command);
+});
+
+test('an answer may be the paragraph under its label', t => {
+  const body = proof().replace(/Also reads this: /, '**Also reads this:**\n\n').replace(/Text about it: /, '### Text about it:\n\n');
+  assert.equal(proving(t, body).pr('gh pr ready 5'), 0);
+  assert.equal(proving(t, 'A ```fence``` in a line\n' + body).pr('gh pr ready 5'), 0);
+});
+
 test('criteria under a bold label count; a component name and a second table are no empty answer', t => {
   const bold = { issueBody: '**Outcome:** x\n\n**Acceptance criteria**\n- [ ] A taken email is refused.\n- [ ] A free email is saved.\n\n**Non-goals:** none\n' };
   assert.equal(proving(t, proof({ rows: ROW }), bold).pr('gh pr ready 5'), 2);
