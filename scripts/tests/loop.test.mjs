@@ -1054,3 +1054,12 @@ test('a proof script that fails leaves a draft where the project asks for the pr
     assert.equal(s.gh().prs[0].ready, !status); if (status) assert.match(r.stdout, /could not be put on the PR/);
   }
 });
+
+test("the implementer's task shows the proof's form only where the project asks for it, the reviewer's never", t => {
+  const form = /in exactly this form[^]*## Proof\n\| Criterion \| Reached from \| Fails without it \|/;
+  for (const setting of ['require_proof=1\n', '']) {
+    const s = proving(t, {}, setting); const r = s.run({ FAKE_PROOF: 'always', QUEUE_OWNS_REVIEW: '' });
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(form.test(s.prompt('implementer')), setting !== '');
+    assert.doesNotMatch(s.prompt('reviewer'), /exactly this form|Reached from/);
+  }
+});

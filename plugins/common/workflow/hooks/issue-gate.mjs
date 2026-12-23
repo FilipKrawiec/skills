@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Issue gate, on in a repository that commits `.agents/issue-gate`: no file edit on a branch with no issue, and no PR whose body closes none.
 //   hook (PreToolUse, JSON on stdin)   exit 2 refuses the call, with the reason on stderr
+//   issue-gate.mjs proof-form          the section `require_proof` asks for, to fill in; nothing where the project doesn't ask
 //   issue-gate.mjs proof               exit 2 when the PR body on stdin lacks the proof `require_proof` asks for, for a script that marks PRs ready
 //   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
 //                                      for the branch and names the PRs handed back for someone to finish first
@@ -72,7 +73,7 @@ function start(number) {
   console.log(`${branch}: issue #${number}${card ? ', card In progress' : ''}`);
   const lines = root && !prototype && limit(root, 'max_changed_lines');
   if (lines) console.log(`Plan its PR under ${lines} changed lines, tests and generated files included; if it would pass that, split the issue now (\`spec\`).`);
-  if (root && !prototype && limit(root, 'require_proof')) console.log('Its PR leaves draft only with a `## Proof` section in its body (`build`, Hand over): plan the test of each criterion, and what else reads what you change, now.');
+  if (root && !prototype && limit(root, 'require_proof')) console.log('Its PR leaves draft only with a `## Proof` section in its body: plan the test of each criterion, and what else reads what you change, now. Its form:\n\n' + FORM);
   const returned = feature ? others.filter(pr => handedBack(root, pr)) : [];
   if (returned.length) {
     console.log(`Handed back unfinished, with no session on it: ${returned.map(pr => `#${pr.number} (branch ${pr.ref})`).join(', ')}. ` +
@@ -144,17 +145,18 @@ function checkSize(body, dir, change) {
     'Split it into PRs that each work on their own (`spec`), or, where that is impossible, add a line `Size: <why>` to its body.');
 }
 
-const PROOF = `Add this to the PR body, from what you ran and searched, not from memory:
-
-## Proof
+const FORM = `## Proof
 | Criterion | Reached from | Fails without it |
 | --- | --- | --- |
-| <the issue's words, one row each> | <the screen, command or call where the running product gets there> | <the test you saw fail with the code taken out, or the named evidence> |
+| <the issue's words, one row each> | <the screen, command or call where the running product gets there> | <the test, and what it printed when you took the change out and ran it; only where no test can reach it, why not and what you saw instead> |
 
 Also reads this: <each other caller, screen, saved state, undo or restart that meets what you changed, and what it does now>
 Text about it: <each help, guide, comment or tool description that names it, found by search and true now>
 
-A row you can't fill is work left, not a row to word around: finish it, or take the criterion out of the issue first. Where one command edits the body and marks the PR ready, run the edit first.`;
+A test that passes with the change taken out, or whose fake does the changed code's job, proves nothing: make one that fails, then put the change back. A row you can't fill is work left, not a row to word around: finish it, or take the criterion out of the issue first.`;
+const PROOF = `Add this to the PR body, from what you ran and searched, not from memory:
+
+${FORM} Where one command edits the body and marks the PR ready, run the edit first.`;
 const HOLLOW = /^\W*(?:n\/?a|none|no|yes|done|ok|tbd|todo|pending|see (?:the )?(?:commit|diff|above|tests?))?\W*$/i;
 // Code is an answer whatever it names; `<two words or more>` is the template's own text.
 const answers = text => { const said = text.replace(/`[^`]+`/g, 'code').replace(/<[^<>]*\s[^<>]*>/g, ''); return /[\p{L}\p{N}]/u.test(said) && !HOLLOW.test(said); };
@@ -396,6 +398,7 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
 
 try {
   if (process.argv[2] === 'start') start(process.argv[3]);
+  else if (process.argv[2] === 'proof-form') { const root = gatedRoot(process.cwd()); if (root && limit(root, 'require_proof')) console.log(FORM); }
   else if (process.argv[2] === 'proof') checkProof(process.cwd(), { body: readFileSync(0, 'utf8') });
   else hook(JSON.parse(readFileSync(0, 'utf8')));
 } catch (error) {
