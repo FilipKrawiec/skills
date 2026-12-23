@@ -5,7 +5,7 @@
 //   issue-gate.mjs proof               exit 2 when the PR body on stdin lacks the proof `require_proof` asks for, for a script that marks PRs ready
 //   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
 //                                      for the branch and names the PRs handed back for someone to finish first; while an open issue has the
-//                                      label `line:stopped` (a red default branch), only a `type:bug`, a prototype or work under way starts
+//                                      label `line:stopped` (a red default branch), only that issue, a `type:bug`, a prototype or work under way starts
 // The marker file may set the project's limits, one per line, each off when absent:
 //   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue and on a `proto/` branch; those that wait for the owner don't count
 //   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
@@ -67,7 +67,7 @@ function start(number) {
   const prototype = branch.startsWith('proto/');
   const feature = issue && !issue.labels.includes('type:bug') && !prototype;
   const underWay = open.length > others.length || attempt('git', ['config', `branch.${branch}.issue`], cwd) === number;
-  const stopped = feature && root && !underWay && lineStopped(root);
+  const stopped = feature && root && !underWay && !issue.labels.includes('line:stopped') && lineStopped(root);
   if (stopped) refuse(`${stopped} Fix it before new work; if a session is on it already, stop here and say that this issue waits for it.`);
   if (feature) checkOpenPullRequests(root, others);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);

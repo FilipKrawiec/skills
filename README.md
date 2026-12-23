@@ -145,7 +145,7 @@ With `AGENT_CMD='codex exec'` set the three `*_ARGS` variables to that tool's ow
 
 ### Keep builders busy
 
-`node $LIB/plugins/common/workflow/loop/server.mjs`, run in a checkout of its own on a detached HEAD, keeps a set number of builders working: each takes one ready issue through `just loop <issue>`, and when one ends the next ready issue starts. While an open issue has the label `line:stopped`, which your CI can set when the default branch is red, only bugs start. Settings go in the project's `.agents/server.json`; the file's head lists them. `--dry-run` prints what it would start.
+`node $LIB/plugins/common/workflow/loop/server.mjs`, run in a checkout of its own on a detached HEAD, keeps a set number of builders working: each takes one ready issue through `just loop <issue>`, and when one ends the next ready issue starts. While an open issue has the label `line:stopped`, which your CI can set when the default branch is red, that issue goes first, and only bugs and drafts to finish start beside it. Settings go in the project's `.agents/server.json`; the file's head lists them. `--dry-run` prints what it would start.
 
 ## Optional editor hook
 

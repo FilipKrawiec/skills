@@ -153,6 +153,7 @@ test('a stopped line lets a bug, a prototype and work under way start, and stops
   const stopped = ['#7 (nightly is red)'];
   for (const [state, options, prepare] of [
     [{ stopped, labels: ['type:bug'] }],
+    [{ stopped, labels: ['line:stopped'] }],
     [{ stopped }, {}, s => s.git('symbolic-ref', 'HEAD', 'refs/heads/proto/dial')],
     [{ stopped, open: [open(1, 'work')] }],
     [{ stopped }, {}, s => s.git('config', 'branch.work.issue', '12')],
