@@ -355,7 +355,7 @@ test('the proof is asked only where the project asks, and never where `gh` canno
   assert.equal(scratch(t, { bodies: { 5: 'Closes #3' } }, { limits: 'max_open_prs=4\n' }).pr('gh pr ready 5'), 0);
   assert.equal(proving(t, 'Closes #3', { fails: true }).pr('gh pr ready 5'), 0);
   assert.equal(proving(t, proof({ rows: ROW }), { issueBody: 'No criteria listed.' }).pr('gh pr ready 5'), 0);
-  assert.match(scratch(t, {}, { limits: 'require_proof=1' }).start('12').stdout, /leaves draft only with a `## Proof`/);
+  assert.match(scratch(t, {}, { limits: 'require_proof=1' }).start('12').stdout, /leaves draft only with a `## Proof`[^]*\| Criterion \| Reached from \|/);
 });
 
 test('the body judged is the one the call sends, and one only the shell can build is not judged', t => {
@@ -430,4 +430,11 @@ test('`start` names a PR handed back at its present head, except to a bug, and s
   quiet({ open: [{ ...pr, labels: ['lane:owner'] }] });
   quiet({ comments: {} });
   quiet({ labels: ['type:bug'] });
+});
+
+test("the proof's form is the build skill's, and shown only where the project asks for it", t => {
+  const form = limits => { const s = scratch(t, {}, { limits }); return spawnSync('node', [GATE, 'proof-form'], { cwd: s.repo, encoding: 'utf8' }).stdout; };
+  assert.equal(form(''), '');
+  const skill = readFileSync(new URL('../../plugins/common/workflow/skills/build/SKILL.md', import.meta.url), 'utf8');
+  const [section, rules] = form('require_proof=1').trim().split('\n\nA test that'); assert.match(section, /^## Proof\n/); assert.ok(skill.includes(section)); assert.ok(skill.includes(`A test that${rules}`));
 });
