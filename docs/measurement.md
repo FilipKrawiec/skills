@@ -2,6 +2,16 @@
 
 Four numbers measure delivery from GitHub data alone: first-pass approval rate, rounds per PR, cost per merged PR and fix PRs within 7 days. They need `gh`, `jq` and no bench or A/B run. Epic [#870](https://github.com/FilipKrawiec/skills/issues/870) criterion 10 requires them (it absorbs #843).
 
+## Scorecard
+
+`plugins/common/workflow/loop/scorecard.mjs` prints these numbers for a window, with the ones a delivery needs beside them to show that speed did not cost stability: merges a day, time from a PR's opening to its merge, bugs opened and how many name a PR merged in the 7 days before, and for each scheduled workflow its failed runs and the hours it stood red. It reads the REST API only, so a workflow's own token can run it:
+
+```bash
+REPO=OWNER/REPO DAYS=7 node plugins/common/workflow/loop/scorecard.mjs
+```
+
+`TO` (an ISO time) ends the window, `BUG_LABEL` names the label of a reported fault (`type:bug`). It reads verdicts from PR comments, not from review bodies, so use the queries below for PRs older than the loop. A project runs it on a schedule and keeps the output where its people look; compare a week with the weeks before it, and judge a change to the workflow by the number it was meant to move.
+
 ## Inputs the queries read
 
 | Signal | Where it lives | Written by |
