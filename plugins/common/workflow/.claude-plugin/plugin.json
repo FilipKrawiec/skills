@@ -1,6 +1,6 @@
 {
   "name": "workflow",
   "description": "Issues, build with tests, independent review and fast prototypes for issue-led delivery.",
-  "version": "13.1.1",
+  "version": "13.1.2",
   "skills": "./skills/"
 }
