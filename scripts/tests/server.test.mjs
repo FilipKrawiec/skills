@@ -93,8 +93,9 @@ test('each builder is saved before the next one starts', () => {
 
 test('no builder starts while too many PRs are open; a PR that waits for the owner does not count', () => {
   const w = world([issue(1), issue(2)], [pr(90), pr(91), pr(92, { labels: ['lane:owner'] })]);
-  assert.deepEqual(w.pass({ maxOpenPrs: 3 }), [1]);
-  assert.match(w.said.at(-1), /waiting: 2 PRs are open, the limit is 3/);
+  assert.deepEqual(w.pass({ maxOpenPrs: 2 }), []);
+  assert.match(w.said.at(-1), /waiting: 2 PRs are open, the limit is 2/);
+  assert.deepEqual(w.pass({ maxOpenPrs: 3 }), [1, 2], 'a builder at work is not an open PR yet');
 });
 
 // The real process against a fake `gh` and a fake builder.
