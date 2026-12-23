@@ -7,6 +7,7 @@
 //   strong              { "match": [regexes], "env": {} }: that env too for an issue whose title or text matches one
 //   stagger 10          seconds between two starts
 //   skip                labels that keep an issue out: lane:owner, check:manual, review:hold
+//   only                labels: a new issue starts only with one of them; every label by default. A draft to finish starts all the same
 //   board               { "owner": "...", "number": 5 }: its order, highest priority first, Todo before Backlog; a Backlog issue under an epic waits its turn, and no other card starts
 // While an open issue has the label `line:stopped`, which a project's CI sets when the default branch is red, that issue goes first, and only `type:bug` issues and drafts to finish start beside it.
 // Run it in a checkout of its own, on a detached HEAD: it moves that to the default branch before each start. A builder gets no ANTHROPIC_* or
@@ -29,11 +30,12 @@ const place = (list, matches) => { const at = list.findIndex(matches); return at
 const unfinished = pr => pr.draft && /^loop\/\d+$/.test(pr.head) && !pr.labels.length;
 
 /** The issues a builder may start now, first one first, and why each other one can't. */
-export function ready({ issues, pulls, cards, state, skip }) {
+export function ready({ issues, pulls, cards, state, skip, only }) {
   const taken = new Set(pulls.filter(pr => !unfinished(pr)).flatMap(pr => [Number(/^loop\/(\d+)$/.exec(pr.head)?.[1]), ...[...(pr.body ?? '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map(m => Number(m[1]))]));
   const board = new Map(cards?.map((card, at) => [card.number, { ...card, at }]));
   const red = issues.find(issue => issue.labels.includes('line:stopped'));
   const why = issue => {
+    const begun = pulls.some(pr => pr.head === `loop/${issue.number}`);
     const label = issue.labels.find(name => name === 'type:epic' || skip.includes(name));
     const status = board.get(issue.number)?.status;
     const tried = state.failed[issue.number];
@@ -42,7 +44,8 @@ export function ready({ issues, pulls, cards, state, skip }) {
     if (issue.blockers) return 'blocked by an open issue';
     if (state.running[issue.number]) return 'being built';
     if (taken.has(issue.number)) return 'has an open PR';
-    if (red && !issue.labels.some(name => ['type:bug', 'line:stopped'].includes(name)) && !pulls.some(pr => pr.head === `loop/${issue.number}`)) return `waits for #${red.number}: the default branch is red`;
+    if (red && !issue.labels.some(name => ['type:bug', 'line:stopped'].includes(name)) && !begun) return `waits for #${red.number}: the default branch is red`;
+    if (only && !begun && !issue.labels.some(name => only.includes(name))) return `not labelled ${only.join(' or ')}`;
     if (tried?.times >= TRIES && tried.updated === issue.updated) return `failed ${tried.times} times`;
     if (status === 'Backlog' && issue.parent) return 'waits its turn in Backlog';
     if (status && !STARTS.includes(status) && !tried) return `card in ${status}`; // a failed builder's own card stays In progress
@@ -57,7 +60,7 @@ export function ready({ issues, pulls, cards, state, skip }) {
 
 /** One pass: forget the builders that ended, then fill every free place. `io` is the outside world. */
 export function pass(io, settings, state) {
-  const { sessions = 3, maxOpenPrs = 10, skip = ['lane:owner', 'check:manual', 'review:hold'] } = settings;
+  const { sessions = 3, maxOpenPrs = 10, skip = ['lane:owner', 'check:manual', 'review:hold'], only } = settings;
   const ended = Object.entries(state.running).filter(([, builder]) => !io.alive(builder));
   if (!ended.length && (Object.keys(state.running).length >= sessions || io.now() < (state.pause?.until ?? 0) || io.now() < (state.read ?? -Infinity) + MINUTE)) return [];
   state.read = io.now(); // a free place asks GitHub once a minute: builders and the merge queue share its hourly budget
@@ -78,7 +81,7 @@ export function pass(io, settings, state) {
     io.say(`#${number} ended${built ? '' : ` without a PR, ${state.failed[number].times} of ${TRIES}`}`);
   }
   if (io.now() < (state.pause?.until ?? 0)) { io.save(state); return []; }
-  const { start, left } = ready({ ...world, state, skip });
+  const { start, left } = ready({ ...world, state, skip, only });
   const started = [];
   if (start.length) io.fresh();
   const open = world.pulls.filter(pr => !unfinished(pr) && !pr.labels.some(name => skip.includes(name))).length;

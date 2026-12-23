@@ -33,6 +33,13 @@ test('it fills every session, and the next ready issue starts as soon as one bui
   assert.deepEqual(world([1, 2, 3].map(n => issue(n))).pass({ sessions: 1 }), [1]);
 });
 
+test('with `only` set, an issue without such a label waits, and a draft to finish still starts', () => {
+  const w = world([issue(1), issue(2, { labels: ['type:bug'] }), issue(3, { labels: ['type:story'] }), issue(4)], [pr(90, { head: 'loop/4', draft: true })]);
+  assert.deepEqual(w.pass({ only: ['type:bug'] }), [2, 4]);
+  assert.match(w.said.join('\n'), /#1 not labelled type:bug, #3 not labelled type:bug/);
+  assert.deepEqual(world([issue(1)]).pass(), [1]);
+});
+
 test('with a free place it asks GitHub once a minute, and at once when a builder ends', () => {
   const w = world([issue(1)]);
   w.pass();
