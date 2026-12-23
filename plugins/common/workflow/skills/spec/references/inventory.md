@@ -18,7 +18,6 @@ Write it under `### Inventory` in the epic, or in the issue when there is no epi
 - Every row names the story that delivers it. When a story is created later, write its number in then.
 - A row is dropped only on the owner's word, recorded in it with the date and a link. A story's non-goals never drop one.
 - A part the reference faked (a value held in memory, a control that changes nothing) is a row like any other, with a story that makes it real.
-- Where the epic has a design note, the Reviewer checks the inventory against the diff and captures, and a missing row means `changes`.
 - A delivered row stays settled: only the owner's word about that very element changes it, never a general ask. A PR that changes what its test expects, or deletes the test, quotes that word.
 
 ## Evidence, before closing

@@ -14,7 +14,7 @@
     },
     {
       "name": "workflow",
-      "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
+      "description": "Issues, build with tests, independent review and fast prototypes for issue-led delivery.",
       "category": "development",
       "source": "./plugins/common/workflow"
     }
