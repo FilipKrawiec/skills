@@ -52,6 +52,16 @@ test('an issue is ready in an epic or on its own, and never while something hold
   assert.deepEqual(left.map(l => l.reason), ['type:epic', 'has sub-issues', 'blocked by an open issue', 'lane:owner', 'has an open PR', 'has an open PR', 'card in Blocked', 'card in In progress', 'being built', 'waits its turn in Backlog']);
 });
 
+test('while the default branch is red its issue goes first, and only bugs and drafts to finish start beside it', () => {
+  const issues = [issue(1), issue(2, { labels: ['type:bug'] }), issue(3), issue(4, { labels: ['line:stopped'] })];
+  const pulls = [pr(90, { head: 'loop/3', draft: true })];
+  const given = { pulls, state: { running: {}, failed: {} }, skip: [] };
+  const { start, left } = ready({ issues, ...given });
+  assert.deepEqual(start.map(i => i.number), [4, 2, 3]);
+  assert.deepEqual(left, [{ number: 1, reason: 'waits for #4: the default branch is red' }]);
+  assert.deepEqual(ready({ issues: issues.slice(0, 3), ...given }).start.map(i => i.number), [1, 2, 3], 'and all go on once it is closed');
+});
+
 test('board priority goes first, then Todo before Backlog, then board order, then issues not on the board', () => {
   const cards = [{ number: 6, status: 'Backlog' }, { number: 4, status: 'Todo' }, { number: 3, status: 'Todo' }, { number: 2, status: 'Todo', priority: 'P1' }, { number: 5, status: 'Todo', priority: 'P0' }];
   const order = state => ready({ issues: [1, 2, 3, 4, 5, 6].map(n => issue(n)), pulls: [], cards, state, skip: [] }).start.map(i => i.number);
