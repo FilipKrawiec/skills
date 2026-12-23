@@ -1,10 +1,12 @@
 ---
 name: architecture
-description: Use when modeling a business domain or placing code across API, application, domain and infrastructure layers, aggregates, value objects, events, ports and adapters, or writing an epic's module map.
+description: Domain-driven design (DDD) and hexagonal architecture. Use when modeling a business domain or placing code across API, application, domain and infrastructure layers, aggregates, value objects, events, ports and adapters, or writing an epic's module map.
 allowed-tools: Read Edit
 ---
 
 # Architecture
+
+The style is domain-driven design (DDD) inside a hexagonal architecture (ports and adapters).
 
 Read `references/languages/<language>.md` for the language you write. Follow the project's own vocabulary, layout and boundary check; this skill sets the rules every project shares.
 
