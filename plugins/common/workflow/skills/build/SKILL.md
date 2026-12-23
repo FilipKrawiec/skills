@@ -13,6 +13,7 @@ Goal: one issue becomes one finished PR, each criterion working in the product a
 - Every change has an open issue first (`spec`); where the project has an issue gate, record it with the command the gate prints.
 - One issue per session: every step rereads the whole conversation, so the next issue starts in a fresh one.
 - Read the issue and the code it touches. Reuse what exists; move it to a shared home rather than copy it.
+- When the change adds or moves a module, package, layer, port or aggregate, open the `architecture` skill before writing code: it holds the owner's rules for the layout.
 - Try any assumption about a host, CI service or API with the smallest real run before building on it.
 
 ## 2. Implement
