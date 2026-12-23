@@ -1,6 +1,6 @@
 ---
 name: build
-description: Use when building or fixing anything that ends in a PR: from its issue, through code and tests, to a finished PR marked ready.
+description: Use when building or fixing anything that ends in a PR, from its issue, through code and tests, to a finished PR marked ready.
 allowed-tools: Skill Read Edit Write Bash(gh:*,git:*,just:*,node:*)
 ---
 

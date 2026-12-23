@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: Use when the owner wants to prototype, spike or try an idea fast: skip tests, review and phases, iterate in fast rounds, then hand the result to `spec` and `build` for real delivery.
+description: Use when the owner wants to prototype, spike or try an idea fast, skip tests, review and phases, iterate in fast rounds, then hand the result to `spec` and `build` for real delivery.
 allowed-tools: Skill Agent Read Edit Write Bash
 ---
 
