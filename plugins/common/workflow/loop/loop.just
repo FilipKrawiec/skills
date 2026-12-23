@@ -89,8 +89,7 @@ loop epic dry='':
       gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL until the queue command takes it." >/dev/null
       say "reviewer approved ${1:0:8}; PR #$PR is queued"; queue; }
     room() { local c # may slice $1 start, with $OPEN the open PRs and $LINE what stops the line? A resumed slice and a bug always may; an unreadable list is no room (fail closed)
-      [ "$MAX_OPEN_PRS" -gt 0 ] || [ -n "$LINE" ] || return 0
-      c=$(BR=loop/$1 jq -r 'if any(.[]; .headRefName==env.BR) then "own" else [.[]|select(all(.labels[]?; .name!=env.OWNER_LABEL))]|length end' <<<"$OPEN" 2>/dev/null); [ "$c" = own ] && return 0
+      [ "$MAX_OPEN_PRS" -gt 0 ] || [ -n "$LINE" ] || return 0; c=$(BR=loop/$1 jq -r 'if any(.[]; .headRefName==env.BR) then "own" else [.[]|select(all(.labels[]?; .name!=env.OWNER_LABEL))]|length end' <<<"$OPEN" 2>/dev/null); [ "$c" = own ] && return 0
       [ -z "$LINE" ] && [ "${c:-$MAX_OPEN_PRS}" -lt "$MAX_OPEN_PRS" ] && return 0
       gh issue view "$1" --json labels --jq '.labels[]?.name' | grep -qxF type:bug; }
     drain() { local c end # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
