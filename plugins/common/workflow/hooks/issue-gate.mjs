@@ -148,12 +148,12 @@ function checkSize(body, dir, change) {
 const FORM = `## Proof
 | Criterion | Reached from | Fails without it |
 | --- | --- | --- |
-| <the issue's words, one row each> | <the screen, command or call where the running product gets there> | <the test, and what it printed when you took the change out and ran it; only where no test can reach it, why not and what you saw instead> |
+| <the issue's words, one row each> | <the screen, command or call where the running product gets there> | <the test, and the line it printed when you took the change out and ran it; only where no test can reach it, why not and what you saw instead> |
 
 Also reads this: <each other caller, screen, saved state, undo or restart that meets what you changed, and what it does now>
 Text about it: <each help, guide, comment or tool description that names it, found by search and true now>
 
-A test that passes with the change taken out, or whose fake does the changed code's job, proves nothing: make one that fails, then put the change back. A row you can't fill is work left, not a row to word around: finish it, or take the criterion out of the issue first.`;
+A test that passes with the change taken out, or whose fake does the changed code's job, proves nothing: make one that fails, then put the change back. Keep each row on one line. A row you can't fill is work left, not a row to word around: finish it, or return the criterion to \`spec\`.`;
 const PROOF = `Add this to the PR body, from what you ran and searched, not from memory:
 
 ${FORM} Where one command edits the body and marks the PR ready, run the edit first.`;

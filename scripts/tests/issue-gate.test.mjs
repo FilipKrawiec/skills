@@ -436,5 +436,5 @@ test("the proof's form is the build skill's, and shown only where the project as
   const form = limits => { const s = scratch(t, {}, { limits }); return spawnSync('node', [GATE, 'proof-form'], { cwd: s.repo, encoding: 'utf8' }).stdout; };
   assert.equal(form(''), '');
   const skill = readFileSync(new URL('../../plugins/common/workflow/skills/build/SKILL.md', import.meta.url), 'utf8');
-  const [section] = form('require_proof=1').split('\n\nA test that'); assert.match(section, /^## Proof\n/); assert.ok(skill.includes(section));
+  const [section, rules] = form('require_proof=1').trim().split('\n\nA test that'); assert.match(section, /^## Proof\n/); assert.ok(skill.includes(section)); assert.ok(skill.includes(`A test that${rules}`));
 });
