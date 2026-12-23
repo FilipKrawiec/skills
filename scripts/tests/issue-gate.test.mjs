@@ -44,7 +44,7 @@ else console.log(JSON.stringify({ projectItems: s.items }));
   const start = n => spawnSync('node', [GATE, 'start', n], { cwd: repo, env, encoding: 'utf8' });
   const edit = (path = 'a.txt') => hook('Edit', { file_path: join(repo, path) }).status;
   const pr = command => hook('Bash', { command }).status;
-  return { repo, env, git, hook, start, edit, pr, log: () => readFileSync(log, 'utf8') };
+  return { repo, git, hook, start, edit, pr, log: () => readFileSync(log, 'utf8') };
 }
 
 test('an edit on a branch with no issue is refused; `start` records the issue, moves its card and lets it through', t => {
@@ -140,34 +140,31 @@ test('a bug, the PR of this branch, PRs that wait for the owner, an unreadable l
   ]) assert.equal(scratch(t, state, options).start('12').status, 0, JSON.stringify([state, options]));
 });
 
-test('with stop_line `start` refuses a feature while the line is stopped, names the bug, and records nothing', t => {
-  const s = scratch(t, { stopped: ['#7 (nightly is red)', '#9 (drift)'] }, { limits: 'stop_line=1\n' });
+test('`start` refuses a feature while the line is stopped, names the bug, and records nothing', t => {
+  const s = scratch(t, { stopped: ['#7 (nightly is red)', '#9 (drift)'] });
   const refused = s.start('12');
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /No new feature starts while the default branch is red: #7 \(nightly is red\), #9 \(drift\)\. Fix it before new work/);
   assert.equal(s.edit(), 2);
   assert.equal(s.log(), '');
-  const line = spawnSync('node', [GATE, 'line'], { cwd: s.repo, env: s.env, encoding: 'utf8' });
-  assert.equal(line.status, 2);
-  assert.match(line.stderr, /#7/);
 });
 
-test('a stopped line lets a bug, a prototype and work under way start, and stops nothing without the setting or an answer', t => {
-  const limits = 'stop_line=1\n', stopped = ['#7 (nightly is red)'];
+test('a stopped line lets a bug, a prototype and work under way start, and stops nothing in another repository or without an answer', t => {
+  const stopped = ['#7 (nightly is red)'];
   for (const [state, options, prepare] of [
-    [{ stopped, labels: ['type:bug'] }, { limits }],
-    [{ stopped }, { limits }, s => s.git('symbolic-ref', 'HEAD', 'refs/heads/proto/dial')],
-    [{ stopped, open: [open(1, 'work')] }, { limits }],
-    [{ stopped }, { limits }, s => s.git('config', 'branch.work.issue', '12')],
-    [{ stopped }, {}],
-    [{ stopped, lineFails: true }, { limits }],
-    [{}, { limits }],
+    [{ stopped, labels: ['type:bug'] }],
+    [{ stopped }, {}, s => s.git('symbolic-ref', 'HEAD', 'refs/heads/proto/dial')],
+    [{ stopped, open: [open(1, 'work')] }],
+    [{ stopped }, {}, s => s.git('config', 'branch.work.issue', '12')],
+    [{ stopped }, { gated: false }],
+    [{ stopped, lineFails: true }],
+    [{}],
   ]) {
     const s = scratch(t, state, options);
     prepare?.(s);
     assert.equal(s.start('12').status, 0, JSON.stringify([state, options]));
   }
-  const other = scratch(t, { stopped }, { limits });
+  const other = scratch(t, { stopped });
   other.git('config', 'branch.work.issue', '11');
   assert.equal(other.start('12').status, 2, 'a branch of another issue is new work');
 });
@@ -465,9 +462,8 @@ test('`start` names a PR handed back at its present head, except to a bug, and s
   quiet({ labels: ['type:bug'] });
 });
 
-test("the proof's form is the build skill's, and shown only where the project asks for it", t => {
+test("the proof's form is shown only where the project asks for it", t => {
   const form = limits => { const s = scratch(t, {}, { limits }); return spawnSync('node', [GATE, 'proof-form'], { cwd: s.repo, encoding: 'utf8' }).stdout; };
   assert.equal(form(''), '');
-  const skill = readFileSync(new URL('../../plugins/common/workflow/skills/build/SKILL.md', import.meta.url), 'utf8');
-  const [section, rules] = form('require_proof=1').trim().split('\n\nA test that'); assert.match(section, /^## Proof\n/); assert.ok(skill.includes(section)); assert.ok(skill.includes(`A test that${rules}`));
+  assert.match(form('require_proof=1'), /^## Proof\n[^]*\n\nA test that/);
 });

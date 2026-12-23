@@ -36,12 +36,11 @@ else if (c1 === 'api' && pos[1] === 'graphql') { // like gh: {owner}/{repo} are 
 else if (c1 === 'api' && pos[1].endsWith('/timeline')) out((s.timeline || {})[pos[1].split('/')[4]] || []);
 else if (c1 === 'api' && pos[1].endsWith('/protection')) { if (s.plan403) console.error('Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)'); process.exit(1); }
 else if (c1 === 'api' && pos[1].includes('/contents/')) process.exit(1);
-else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) out(s.subIssues.map(n => s.issues[n]));
+else if (c1 === 'api' && pos[1].endsWith('/sub_issues')) s.subIssuesFail ? process.exit(1) : out(s.subIssues.map(n => s.issues[n]));
 else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1].split('/')[4]] || []).map(n => s.issues[n]));
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'api' && /\\/issues\\/\\d+$/.test(pos[1])) out(s.issues[pos[1].split('/').pop()]);
-else if (c1 === 'api' && pos[1].includes('labels=line:stopped')) { s.linePolls = (s.linePolls || 0) + 1; save(); out(s.linePolls > (s.stoppedFor ?? Infinity) ? [] : s.stopped || []); }
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
 else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, headRefName: p.head, labels: p.labels.map(name => ({ name })) }))); }
 else if (c1 === 'pr' && c2 === 'list' && /mergeStateStatus/.test(flag('--json') || '')) { const l = s.autoPrs || []; s.autoPrs = l.filter(p => p.mergeStateStatus !== 'BLOCKED'); save(); out(l); } // a PR just updated is in checks for one poll, then merges
@@ -149,6 +148,45 @@ test('two dependent slices are delivered in order, each PR is ready with squash 
     assert.equal(p.comments.filter(c => c.body.startsWith('cost: 0.25')).length, 2, 'one cost comment per session');
     assert.match(p.comments.find(c => c.body.startsWith('loop run log')).body, /auto-merge enabled on PR #\d+/);
   }
+});
+
+test('an issue with no sub-issues is built alone; an epic not sliced yet, a delivered epic, a closed issue and a pull request build nothing', t => {
+  const labels = [{ name: 'type:epic' }];
+  const one = scratch(t, { subIssues: [] });
+  const r = one.run(['201']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(one.log().map(l => l.split(' ').slice(0, 2).join(' ')), ['implementer issue=201', 'reviewer pr=301']);
+  assert.deepEqual(one.gh().prs.map(p => [p.head, p.ready]), [['loop/201', true]]);
+  const issue = more => ({ number: 100, title: 'x', body: 'Do x', state: 'open', ...more });
+  const closed = { number: 201, title: 'first', body: 'Do first', state: 'closed' };
+  for (const [why, state] of Object.entries({
+    'not sliced yet': { subIssues: [], issues: { 100: issue({ labels }) } },
+    'every slice delivered': { subIssues: [201], issues: { 100: issue(), 201: closed } },
+    'closed': { subIssues: [], issues: { 100: issue({ state: 'closed' }) } },
+    'a pull request': { subIssues: [], issues: { 100: issue({ pull_request: {} }) } },
+  })) {
+    const s = scratch(t, state);
+    assert.equal(s.run().status, 0, why);
+    assert.deepEqual(s.log(), [], why);
+  }
+});
+
+test('a blocked single issue waits for its blocker, and one waiting for the owner is skipped', t => {
+  const blocked = scratch(t, { subIssues: [] });
+  const r = blocked.run(['202']);
+  assert.match(r.stdout, /not delivered: #202/);
+  assert.deepEqual(blocked.log(), []);
+  const owner = scratch(t, { subIssues: [], issues: { 100: { number: 100, title: 'x', body: 'Do x', state: 'open', labels: [{ name: 'lane:owner' }] } } });
+  assert.match(owner.run().stdout, /skipped #100: lane:owner/);
+  assert.deepEqual(owner.log(), []);
+});
+
+test('sub-issues that cannot be read stop the run: the epic itself is never built in their place', t => {
+  const s = scratch(t, { subIssuesFail: true });
+  const r = s.run();
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /#100 or its sub-issues could not be read/);
+  assert.deepEqual(s.log(), []);
 });
 
 const BOARD = { projects: [{ number: 7, title: 'Board', resourcePath: '/users/o/projects/7' }] };
@@ -456,6 +494,8 @@ test('the composed prompts state the loop contract over the drive steps they wra
   assert.match(prompt('implementer'), /plain `git commit`/);
   assert.match(prompt('reviewer'), /<!-- loop:verdict head=[0-9a-f]+ approved\|changes -->/);
   assert.match(prompt('reviewer'), /not through review-post/);
+  // A headless session may be refused the skill call, and says nothing about it: the text itself is in its task.
+  for (const text of [/^# Build$/m, /^# Architecture$/m, /^- Brand IDs/m]) { assert.match(prompt('implementer'), text); assert.doesNotMatch(prompt('reviewer'), text); }
 });
 
 test('an implementer that commits nothing on a dependent slice stops the loop even though its blocker branch has commits', t => {
@@ -774,21 +814,6 @@ test('at MAX_OPEN_PRS a bug or a slice whose PR is open goes before a new slice,
   }
 });
 
-test('stop_line: while the default branch is red only a bug or a slice whose PR is open starts', t => {
-  const issue = (number, labels = []) => ({ number, title: `slice ${number}`, body: 'Do it', state: 'open', labels });
-  const issues = { 100: issue(100), 201: issue(201), 202: issue(202) }; const stopped = [{ number: 7, title: 'nightly is red' }];
-  const env = { POLL_SECS: '0', DRAIN_SECS: '1', QUEUE_OWNS_REVIEW: '1' };
-  const sessions = (state, setting) => { const s = proving(t, { blockedBy: {}, subIssues: [201, 202], issues, stopped, ...state }, setting ?? 'stop_line=1\n'); const r = s.run(env); assert.equal(r.status, 0, r.stdout + r.stderr); return { out: r.stdout, built: s.log().map(l => l.match(/^implementer issue=(\d+)/)?.[1]).filter(Boolean) }; };
-  const held = sessions({});
-  assert.deepEqual(held.built, []);
-  assert.match(held.out, /waiting before #202: .*default branch is red: #7 \(nightly is red\)/);
-  assert.match(held.out, /stopped before #202 after DRAIN_SECS=1: .*#7/);
-  assert.deepEqual(sessions({ issues: { ...issues, 202: issue(202, [{ name: 'type:bug' }]) } }).built, ['202']);
-  assert.deepEqual(sessions({ prs: [openPr(252, { head: 'loop/202' })] }).built, ['202']);
-  assert.deepEqual(sessions({}, '').built, ['201', '202']);
-  assert.deepEqual(sessions({ stoppedFor: 1 }).built, ['201', '202'], 'the run goes on by itself once the bug is closed');
-});
-
 // A worktree on a proto/ branch, last committed to and touched `minutes` ago.
 function prototype(work, minutes) {
   const tree = join(work, '..', 'proto'); const then = new Date(Date.now() - minutes * 60000);
@@ -874,7 +899,7 @@ test('the QUEUE_CMD drain gives up after DRAIN_SECS while a PR is still queued',
 });
 
 test('the QUEUE_CMD drain ends at once when no PR is queued, though a lane:owner PR is still ready', t => {
-  const { run, gh } = scratch(t, { subIssues: [], prs: [{ number: 250, head: 'other-250', labels: ['lane:owner'], comments: [], files: [], ready: true }] });
+  const { run, gh } = scratch(t, { subIssues: [], issues: { 100: { number: 100, title: 'epic', body: 'x', state: 'open', labels: [{ name: 'type:epic' }] } }, prs: [{ number: 250, head: 'other-250', labels: ['lane:owner'], comments: [], files: [], ready: true }] });
   const r = run(['100'], { QUEUE_CMD: 'fake-queue', POLL_SECS: '0', DRAIN_SECS: '5' }, { timeout: 30000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(gh().queueRuns, 1, 'one queue run finds nothing to promote');
