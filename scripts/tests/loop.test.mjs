@@ -494,6 +494,8 @@ test('the composed prompts state the loop contract over the drive steps they wra
   assert.match(prompt('implementer'), /plain `git commit`/);
   assert.match(prompt('reviewer'), /<!-- loop:verdict head=[0-9a-f]+ approved\|changes -->/);
   assert.match(prompt('reviewer'), /not through review-post/);
+  // A headless session may be refused the skill call, and says nothing about it: the text itself is in its task.
+  for (const text of [/^# Build$/m, /^# Architecture$/m, /^- Brand IDs/m]) { assert.match(prompt('implementer'), text); assert.doesNotMatch(prompt('reviewer'), text); }
 });
 
 test('an implementer that commits nothing on a dependent slice stops the loop even though its blocker branch has commits', t => {
