@@ -59,7 +59,8 @@ export function ready({ issues, pulls, cards, state, skip }) {
 export function pass(io, settings, state) {
   const { sessions = 3, maxOpenPrs = 10, skip = ['lane:owner', 'check:manual', 'review:hold'] } = settings;
   const ended = Object.entries(state.running).filter(([, builder]) => !io.alive(builder));
-  if (!ended.length && (Object.keys(state.running).length >= sessions || io.now() < (state.pause?.until ?? 0))) return [];
+  if (!ended.length && (Object.keys(state.running).length >= sessions || io.now() < (state.pause?.until ?? 0) || io.now() < (state.read ?? -Infinity) + MINUTE)) return [];
+  state.read = io.now(); // a free place asks GitHub once a minute: builders and the merge queue share its hourly budget
   const world = io.github(settings);
   const before = state.pause?.minutes ?? 0.5;
   for (const [number, builder] of ended) {
@@ -95,6 +96,12 @@ export function pass(io, settings, state) {
   return started;
 }
 
+// One point of GitHub's 5,000 an hour; `gh project item-list` costs about 100 for the same cards.
+const field = name => `fieldValueByName(name: "${name}") { ... on ProjectV2ItemFieldSingleSelectValue { name } }`;
+const CARDS = `query($owner: String!, $number: Int!, $endCursor: String) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) {
+  items(first: 100, after: $endCursor, query: "is:issue is:open", orderBy: { field: POSITION, direction: ASC }) {
+    pageInfo { hasNextPage endCursor } nodes { status: ${field('Status')} priority: ${field('Priority')} content { ... on Issue { number } } } } } } } }`;
+
 const json = (cmd, args) => JSON.parse(execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64e6, timeout: 120e3, stdio: ['ignore', 'pipe', 'pipe'] }));
 
 function outside(root, dry) {
@@ -117,8 +124,9 @@ function outside(root, dry) {
         issues: pages('issues?state=open', item => ({ number: item.number, title: item.title, body: item.body ?? '', updated: item.updated_at, labels: labels(item), pull: !!item.pull_request,
           parent: !!item.parent_issue_url, slices: item.sub_issues_summary?.total ?? 0, blockers: item.issue_dependencies_summary?.blocked_by ?? 0 })).filter(item => !item.pull),
         pulls: pages('pulls?state=open', item => ({ number: item.number, draft: item.draft, head: item.head.ref, body: item.body, labels: labels(item) })),
-        cards: board && json('gh', ['project', 'item-list', String(board.number), '--owner', board.owner, '--format', 'json', '--query', 'is:issue is:open', '--limit', '1000']).items
-          .filter(item => item.content?.type === 'Issue').map(item => ({ number: item.content.number, status: item.status, priority: item.priority })),
+        cards: board && json('gh', ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${CARDS}`, '-f', `owner=${board.owner}`, '-F', `number=${board.number}`])
+          .flatMap(page => page.data.repositoryOwner.projectV2.items.nodes).filter(item => item.content?.number)
+          .map(item => ({ number: item.content.number, status: item.status?.name, priority: item.priority?.name })),
       };
     },
     fresh() { // a checkout of its own only: one on a branch is somebody's work
