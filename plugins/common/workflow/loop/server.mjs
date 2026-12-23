@@ -56,7 +56,8 @@ export function ready({ issues, pulls, cards, state, skip }) {
 export function pass(io, settings, state) {
   const { sessions = 3, maxOpenPrs = 10, skip = ['lane:owner', 'check:manual', 'review:hold'] } = settings;
   const ended = Object.entries(state.running).filter(([, builder]) => !io.alive(builder));
-  if (!ended.length && (Object.keys(state.running).length >= sessions || io.now() < (state.pause?.until ?? 0))) return [];
+  if (!ended.length && (Object.keys(state.running).length >= sessions || io.now() < (state.pause?.until ?? 0) || io.now() < (state.read ?? -Infinity) + MINUTE)) return [];
+  state.read = io.now(); // a free place asks GitHub once a minute: builders and the merge queue share its hourly budget
   const world = io.github(settings);
   const before = state.pause?.minutes ?? 0.5;
   for (const [number, builder] of ended) {

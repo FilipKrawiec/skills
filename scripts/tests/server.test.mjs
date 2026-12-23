@@ -33,6 +33,16 @@ test('it fills every session, and the next ready issue starts as soon as one bui
   assert.deepEqual(world([1, 2, 3].map(n => issue(n))).pass({ sessions: 1 }), [1]);
 });
 
+test('with a free place it asks GitHub once a minute, and at once when a builder ends', () => {
+  const w = world([issue(1)]);
+  w.pass();
+  for (let second = 10; second < 3600; second += 10) { w.time = second * 1000; w.pass(); }
+  assert.equal(w.reads, 60);
+  w.end(1, 0);
+  w.pass();
+  assert.equal(w.reads, 61);
+});
+
 test('an issue is ready in an epic or on its own, and never while something holds it', () => {
   const issues = [issue(1), issue(2, { labels: ['type:epic'] }), issue(3, { slices: 2 }), issue(4, { blockers: 1 }), issue(5, { labels: ['lane:owner'] }), issue(6), issue(7), issue(8), issue(9), issue(10), issue(11, { parent: true })];
   const pulls = [pr(90, { body: 'Closes #6' }), pr(91, { head: 'loop/7' })];
@@ -54,7 +64,7 @@ test('a builder that leaves no PR is tried three times, then its issue waits for
   for (let i = 0; i < 3; i++) { assert.deepEqual(w.pass(), [1], `try ${i + 1}`); w.cards[0].status = 'In progress'; w.end(1); }
   assert.deepEqual(w.pass(), []);
   assert.match(w.said.at(-1), /nothing ready: #1 failed 3 times/);
-  w.issues[0].updated = 'b';
+  w.issues[0].updated = 'b'; w.time += MINUTE;
   assert.deepEqual(w.pass(), [1]);
 });
 
@@ -95,6 +105,7 @@ test('no builder starts while too many PRs are open; a PR that waits for the own
   const w = world([issue(1), issue(2)], [pr(90), pr(91), pr(92, { labels: ['lane:owner'] })]);
   assert.deepEqual(w.pass({ maxOpenPrs: 2 }), []);
   assert.match(w.said.at(-1), /waiting: 2 PRs are open, the limit is 2/);
+  w.time += MINUTE;
   assert.deepEqual(w.pass({ maxOpenPrs: 3 }), [1, 2], 'a builder at work is not an open PR yet');
 });
 
