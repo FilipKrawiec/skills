@@ -3,7 +3,7 @@
 // ready issue starts. `--dry-run` prints what it would start and stops. Settings: `.agents/server.json` in the checkout, all optional:
 //   sessions 3          builders at once
 //   maxOpenPrs 10       start nothing while so many PRs are open; those under a `skip` label don't count
-//   run                 the builder, ["just", "loop", "{issue}"] by default; env: extra environment for it
+//   run                 the builder, ["just", "loop", "{issue}"] by default; env: extra environment for it (the loop's own MAX_OPEN_PRS is 0: this server holds the limit)
 //   strong              { "match": [regexes], "env": {} }: that env too for an issue whose title or text matches one
 //   stagger 10          seconds between two starts
 //   skip                labels that keep an issue out: lane:owner, check:manual, review:hold
@@ -12,9 +12,9 @@
 // CLAUDE* variable of the server's, so it uses the stored login. It ends when this file changes, for launchd or systemd to start the new one.
 // It keeps its state in <git dir>/builder-server/, so a restart finds the builders that still run. A builder that leaves no PR is tried three
 // times, then its issue waits until someone edits it. One that ends within two minutes without a PR says the machine or the account is at fault,
-// not the issue: nothing starts for a while (a minute, doubling to an hour), and no try is counted.
+// not the issue: nothing starts for a while (a minute, doubling to 10), and no try is counted.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,9 +24,12 @@ const PRIORITY = [/P0|urgent/i, /P1|high/i, /P2|medium/i, /P3|low/i];
 const STARTS = ['Todo', 'Backlog'];
 const place = (list, matches) => { const at = list.findIndex(matches); return at < 0 ? list.length : at; };
 
+/** A draft the loop left behind when a check or the proof failed: running its issue again finishes it. */
+const unfinished = pr => pr.draft && /^loop\/\d+$/.test(pr.head) && !pr.labels.length;
+
 /** The issues a builder may start now, first one first, and why each other one can't. */
 export function ready({ issues, pulls, cards, state, skip }) {
-  const taken = new Set(pulls.flatMap(pr => [Number(/^loop\/(\d+)$/.exec(pr.head)?.[1]), ...[...(pr.body ?? '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map(m => Number(m[1]))]));
+  const taken = new Set(pulls.filter(pr => !unfinished(pr)).flatMap(pr => [Number(/^loop\/(\d+)$/.exec(pr.head)?.[1]), ...[...(pr.body ?? '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map(m => Number(m[1]))]));
   const board = new Map(cards?.map((card, at) => [card.number, { ...card, at }]));
   const why = issue => {
     const label = issue.labels.find(name => name === 'type:epic' || skip.includes(name));
@@ -44,7 +47,7 @@ export function ready({ issues, pulls, cards, state, skip }) {
   };
   const start = [], left = [];
   for (const issue of issues) { const reason = why(issue); if (reason) left.push({ number: issue.number, reason }); else start.push(issue); }
-  const key = issue => { const card = board.get(issue.number); return [state.failed[issue.number]?.times ?? 0, place(PRIORITY, name => name.test(card?.priority ?? '')), place(STARTS, name => name === card?.status), card?.at ?? Infinity, issue.number]; };
+  const key = issue => { const card = board.get(issue.number); return [state.failed[issue.number] ? state.failed[issue.number].times + 1 : 0, place(PRIORITY, name => name.test(card?.priority ?? '')), place(STARTS, name => name === card?.status), card?.at ?? Infinity, issue.number]; };
   start.sort((a, b) => { const x = key(a), y = key(b), at = x.findIndex((v, i) => v !== y[i]); return at < 0 ? 0 : x[at] < y[at] ? -1 : 1; });
   return { start, left };
 }
@@ -55,13 +58,14 @@ export function pass(io, settings, state) {
   const ended = Object.entries(state.running).filter(([, builder]) => !io.alive(builder));
   if (!ended.length && (Object.keys(state.running).length >= sessions || io.now() < (state.pause?.until ?? 0))) return [];
   const world = io.github(settings);
+  const before = state.pause?.minutes ?? 0.5;
   for (const [number, builder] of ended) {
     delete state.running[number];
     const issue = world.issues.find(each => each.number === Number(number));
     const built = !issue || ready({ ...world, issues: [issue], state: { running: {}, failed: {} }, skip }).left.some(each => each.reason === 'has an open PR');
     if (built) { delete state.failed[number]; delete state.pause; }
     else if (io.now() - builder.since < 2 * MINUTE) {
-      const minutes = Math.min((state.pause?.minutes ?? 0.5) * 2, 60);
+      const minutes = Math.min(before * 2, 10);
       state.pause = { minutes, until: io.now() + minutes * MINUTE };
       state.failed[number] ??= { times: 0, updated: issue.updated }; // its card is In progress now, and it stays startable
       io.say(`#${number} ended at once: nothing starts for ${minutes} minutes`);
@@ -73,11 +77,12 @@ export function pass(io, settings, state) {
   const { start, left } = ready({ ...world, state, skip });
   const started = [];
   if (start.length) io.fresh();
-  const open = world.pulls.filter(pr => !pr.labels.some(name => skip.includes(name))).length;
+  const open = world.pulls.filter(pr => !unfinished(pr) && !pr.labels.some(name => skip.includes(name))).length;
   for (const issue of start) {
     if (Object.keys(state.running).length >= sessions) break;
     if (open + Object.keys(state.running).length >= maxOpenPrs) { io.say(`waiting: ${open} PRs are open, the limit is ${maxOpenPrs}`); break; }
     state.running[issue.number] = { ...io.build(issue, settings), since: io.now() };
+    io.save(state); // before the next start: a server stopped in between must still know this builder
     started.push(issue.number);
     io.say(`#${issue.number} started: ${issue.title}`);
   }
@@ -102,14 +107,14 @@ function outside(root, dry) {
     say(line) { if (line !== last) console.log(`${new Date().toISOString().slice(0, 19)}Z ${line}`); last = line; },
     now: Date.now,
     alive({ pid, command }) { // the pid may belong to another process by now
-      try { return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).includes(command); } catch { return false; }
+      try { return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).includes(command); } catch (error) { if (error.status === 1) return false; throw error; } // only 1 says it is gone
     },
     github({ board }) {
       return {
         issues: pages('issues?state=open', item => ({ number: item.number, title: item.title, body: item.body ?? '', updated: item.updated_at, labels: labels(item), pull: !!item.pull_request,
           parent: !!item.parent_issue_url, slices: item.sub_issues_summary?.total ?? 0, blockers: item.issue_dependencies_summary?.blocked_by ?? 0 })).filter(item => !item.pull),
-        pulls: pages('pulls?state=open', item => ({ number: item.number, head: item.head.ref, body: item.body, labels: labels(item) })),
-        cards: board && json('gh', ['project', 'item-list', String(board.number), '--owner', board.owner, '--format', 'json', '--limit', '1000']).items
+        pulls: pages('pulls?state=open', item => ({ number: item.number, draft: item.draft, head: item.head.ref, body: item.body, labels: labels(item) })),
+        cards: board && json('gh', ['project', 'item-list', String(board.number), '--owner', board.owner, '--format', 'json', '--query', 'is:issue is:open', '--limit', '1000']).items
           .filter(item => item.content?.type === 'Issue').map(item => ({ number: item.content.number, status: item.status, priority: item.priority })),
       };
     },
@@ -130,9 +135,10 @@ function outside(root, dry) {
       const awake = process.platform === 'darwin' ? ['caffeinate', '-i'] : [];
       const [first, ...rest] = [...awake, cmd, ...args];
       const mine = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ANTHROPIC_|CLAUDE)/.test(name)));
-      const child = spawn(first, rest, { cwd: root, detached: true, stdio: ['ignore', log, log], env: { ...mine, ...env, ...(hard ? strong.env : {}) } });
+      const child = spawn(first, rest, { cwd: root, detached: true, stdio: ['ignore', log, log], env: { ...mine, MAX_OPEN_PRS: '0', ...env, ...(hard ? strong.env : {}) } });
       child.on('error', error => io.say(`#${issue.number} could not start: ${error.message}`));
       child.unref();
+      closeSync(log);
       return { pid: child.pid, command: [cmd, ...args].join(' ') };
     },
   };
@@ -145,8 +151,9 @@ async function serve(root, dry) {
   const io = outside(root, dry);
   const self = fileURLToPath(import.meta.url), version = statSync(self).mtimeMs;
   for (let wait = 10; ; ) {
-    try { pass(io, settingsOf(root), io.state); wait = 10; } catch (error) { io.say(`failed: ${String(error.stderr || error.message).trim().split('\n')[0]}`); wait = Math.min(wait * 2, 600); }
-    if (dry || statSync(self).mtimeMs !== version) return;
+    let stale = false;
+    try { pass(io, settingsOf(root), io.state); wait = 10; stale = statSync(self).mtimeMs !== version; } catch (error) { io.say(`failed: ${String(error.stderr || error.message).trim().split('\n')[0]}`); wait = Math.min(wait * 2, 600); }
+    if (dry || stale) return;
     await new Promise(done => setTimeout(done, wait * 1000));
   }
 }

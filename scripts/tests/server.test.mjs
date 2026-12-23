@@ -60,7 +60,7 @@ test('a builder that leaves no PR is tried three times, then its issue waits for
 
 test('a builder that ends at once pauses everything, longer each time, and uses up no try', () => {
   const w = world([issue(1), issue(2)]);
-  for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+  for (const minutes of [1, 2, 4, 8, 10, 10]) {
     assert.equal(w.pass({ sessions: 1 }).length, 1);
     w.end(Object.keys(w.state.running)[0], 0);
     assert.deepEqual(w.pass({ sessions: 1 }), []);
@@ -69,6 +69,26 @@ test('a builder that ends at once pauses everything, longer each time, and uses 
     w.time += 1;
   }
   assert.equal(w.state.failed[1].times, 0);
+});
+
+test('issues whose builders always end at once do not keep the others waiting', () => {
+  const w = world([1, 2, 3, 4].map(n => issue(n)));
+  w.pass(); for (const n of [1, 2, 3]) w.end(n, 0);
+  w.pass(); w.time += MINUTE;
+  assert.equal(w.pass()[0], 4);
+});
+
+test('a draft the loop left unfinished is built on, and holds no place among the open PRs', () => {
+  const draft = more => pr(90, { head: 'loop/1', body: 'Closes #1', draft: true, ...more });
+  assert.deepEqual(world([issue(1)], [draft()]).pass({ maxOpenPrs: 1 }), [1]);
+  assert.deepEqual(world([issue(1)], [draft({ labels: ['review:queued'] })]).pass(), []);
+  assert.deepEqual(world([issue(1)], [draft({ head: 'claude/x' })]).pass(), [], "somebody's draft");
+});
+
+test('each builder is saved before the next one starts', () => {
+  const w = world([issue(1), issue(2)]), saved = [];
+  pass({ now: () => 0, alive: () => true, github: () => w, fresh() {}, say() {}, save: s => saved.push(Object.keys(s.running)), build: () => ({ pid: 1 }) }, {}, w.state);
+  assert.deepEqual(saved.slice(0, 2), [['1'], ['1', '2']]);
 });
 
 test('no builder starts while too many PRs are open; a PR that waits for the owner does not count', () => {
@@ -86,7 +106,7 @@ function checkout(t, settings, issues) {
   writeFileSync(join(root, '.agents/server.json'), JSON.stringify(settings));
   writeFileSync(join(root, 'issues.json'), JSON.stringify([issues.map(n => ({ number: n, title: `(engine) ${n}`, body: null, updated_at: 'a', labels: [] }))]));
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *issues*) cat "${root}/issues.json" ;; *pulls*) echo '[[]]' ;; *) exit 1 ;; esac\n`);
-  writeFileSync(join(bin, 'builder'), `#!/bin/sh\necho "$1 $MODEL$ANTHROPIC_API_KEY$CLAUDE_CODE_X" >> "${root}/built"\nsleep 30\n`);
+  writeFileSync(join(bin, 'builder'), `#!/bin/sh\necho "$1 $MODEL$ANTHROPIC_API_KEY$CLAUDE_CODE_X$MAX_OPEN_PRS" >> "${root}/built"\nsleep 30\n`);
   for (const f of ['gh', 'builder']) chmodSync(join(bin, f), 0o755);
   return { root, env: { ...process.env, ANTHROPIC_API_KEY: 'key', CLAUDE_CODE_X: 'x', PATH: `${bin}:${process.env.PATH}` } };
 }
@@ -101,7 +121,7 @@ test('the process starts the builders with their settings, and after a restart k
   const first = start();
   await until(() => existsSync(join(root, 'built')) && readFileSync(join(root, 'built'), 'utf8').split('\n').length === 3 && Object.keys(running()).length === 2);
   first.kill();
-  assert.deepEqual(readFileSync(join(root, 'built'), 'utf8').trim().split('\n').sort(), ['1 plain', '2 strong']);
+  assert.deepEqual(readFileSync(join(root, 'built'), 'utf8').trim().split('\n').sort(), ['1 plain0', '2 strong0']);
   const before = running();
   process.kill(-before[1].pid);
   const second = start();
