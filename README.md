@@ -134,6 +134,7 @@ export FIX_CMD='<fix command>'                  # optional: run before the gate
 export CHECK_CMD='<check command>'              # optional: the implementer's local check; where CI runs VERIFY_CMD it never runs it locally
 export FAILURE_LOG_CMD='<failure log command>'  # optional: run with PR set on a failed required check; its output joins the fix task
 export MAX_OPEN_PRS=2                           # optional, off by default: start no new slice while that many other PRs are open (bugs exempt)
+                                                # with stop_line=1 in .agents/issue-gate no new slice starts either while an open issue has the label line:stopped, which your CI sets when the default branch is red (bugs exempt)
 export AGENT_CMD='claude -p'                    # default; any command that reads the prompt on stdin, for example 'codex exec'
 export IMPLEMENTER_ARGS='--model sonnet --effort medium --output-format json --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(just:*)'   # role arguments, passed to AGENT_CMD; a headless session cannot ask, so allow the tools it needs
 export REVIEWER_ARGS='--model sonnet --effort medium --output-format json --permission-mode acceptEdits --allowedTools Bash(git:*),Bash(gh:*),Bash(just:*)'

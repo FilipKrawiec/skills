@@ -7,7 +7,7 @@
 # <epic> <pr>` is a dry run: it prints the reviewer arguments chosen for that PR. Harness flags live in the *_ARGS variables; REVIEWER_ARGS (standard tier, R0 and R1) and REVIEWER_ARGS_STRONG (gated paths) also read the older *_SONNET and *_OPUS names. A `.loop-pause` file in the working
 # directory stops the run before its next slice. While the owner prototypes (prototyping.sh) no slice starts, and the run goes on by itself afterwards. MAX_IN_CI (0, off, by default) holds each push while that many open PRs have their $VERIFY_CHECK check queued or
 # running. MAX_OPEN_PRS (0, off, by default) starts no new slice while that many PRs are open, drafts included: a slice whose PR is already open, then a `type:bug`
-# slice, goes first, and with neither it runs QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. PRs under OWNER_LABEL don't count.
+# slice, goes first, and with neither it runs QUEUE_CMD every POLL_SECS until enough have merged, or ends the run after DRAIN_SECS. The same holds while the default branch is red (`stop_line=1` in .agents/issue-gate and an open `line:stopped` issue). PRs under OWNER_LABEL don't count.
 # QUEUE_CMD (the queue command in the project's AGENTS.md; off when empty) queues every approved PR as a draft under QUEUE_LABEL, its approved head in a comment, and
 # merges it: it runs before each slice, on approval and, after the last slice, every POLL_SECS until no open PR is queued, .loop-pause appears or DRAIN_SECS pass. QUEUE_OWNS_REVIEW=1 (off by default) is for a project whose merge queue reviews and verifies a PR itself, in its turn: the loop marks each slice's PR ready once it is pushed (labelled OWNER_LABEL first where the merge is the owner's) and goes on, with no check wait, reviewer or fix round of its own; a slice whose blocker has not merged is not started, and the run reports it as not delivered. A rerun leaves a slice alone whose PR is already ready: that queue reviews and fixes it.
 # REVIEW_CMD (the review command in the project's AGENTS.md; off when empty) replaces the reviewer session: run with the PR number, under its own time limit, it posts the same verdict comment; only with exit 0 does an approval count. Each session releases what it started: before and after each session, even one that failed or hit its cap, the loop lists running resources (RESOURCES_CMD, one `<kind> <id>` per line; by default booted or booting iOS simulators and Android emulators, from xcrun and a running adb server) and stops each new one with RELEASE_CMD (run with kind and id as $1 and $2; by default simctl shutdown, adb emu kill), logging it. The diff is machine-wide: one started meanwhile by anyone is stopped too, so containers, often the owner's own, are left to a project's RESOURCES_CMD. REVIEW_CMD runs are covered too. RESOURCES_CMD=: turns this off.
@@ -88,9 +88,10 @@ loop epic dry='':
       gh pr edit "$PR" --add-label "$QUEUE_LABEL" >/dev/null || { say "PR #$PR stays a draft but could not be labelled $QUEUE_LABEL: label it so the queue finds it"; return 0; }
       gh pr comment "$PR" --body "Approved head: $1. It stays a draft labelled $QUEUE_LABEL until the queue command takes it." >/dev/null
       say "reviewer approved ${1:0:8}; PR #$PR is queued"; queue; }
-    room() { local c # MAX_OPEN_PRS > 0: may slice $1 start, with $OPEN the open PRs? A resumed slice and a bug always may; an unreadable list is no room (fail closed)
-      [ "$MAX_OPEN_PRS" -gt 0 ] || return 0
-      c=$(BR=loop/$1 jq -r 'if any(.[]; .headRefName==env.BR) then 0 else [.[]|select(all(.labels[]?; .name!=env.OWNER_LABEL))]|length end' <<<"$OPEN" 2>/dev/null); [ "${c:-$MAX_OPEN_PRS}" -lt "$MAX_OPEN_PRS" ] && return 0
+    room() { local c # may slice $1 start, with $OPEN the open PRs and $LINE what stops the line? A resumed slice and a bug always may; an unreadable list is no room (fail closed)
+      [ "$MAX_OPEN_PRS" -gt 0 ] || [ -n "$LINE" ] || return 0
+      c=$(BR=loop/$1 jq -r 'if any(.[]; .headRefName==env.BR) then "own" else [.[]|select(all(.labels[]?; .name!=env.OWNER_LABEL))]|length end' <<<"$OPEN" 2>/dev/null); [ "$c" = own ] && return 0
+      [ -z "$LINE" ] && [ "${c:-$MAX_OPEN_PRS}" -lt "$MAX_OPEN_PRS" ] && return 0
       gh issue view "$1" --json labels --jq '.labels[]?.name' | grep -qxF type:bug; }
     drain() { local c end # QUEUE_CMD, after the last slice: until no open PR is labelled QUEUE_LABEL
       [ -n "$QUEUE_CMD" ] || return 0; end=$((SECONDS+DRAIN_SECS)); while [ ! -e .loop-pause ]; do queue; c=$(gh pr list --state open --limit 200 --json number,labels --jq '[.[]|select(any(.labels[]?; .name==env.QUEUE_LABEL))]|length' 2>/dev/null || echo unknown)
@@ -105,12 +106,12 @@ loop epic dry='':
       [ "${s##*:}" = true ] && { echo "skipped #${s%%:*}: $OWNER_LABEL, its next step is the owner's"; continue; }; s=${s%:*}
       [ "$PUB" = true ] && ! trusted "${s#*:}" && ! owner_approved "${s%%:*}" && { echo "skipped #${s%%:*}: untrusted author (public repository)"; continue; }; [[ $'\n'$theirs$'\n' == *$'\n'"loop/${s%%:*}"$'\n'* ]] && { echo "skipped #${s%%:*}: its PR is with the merge queue"; continue; }; slices+=" ${s%%:*}"; done
     until=''; proto=''; while :; do [ -e .loop-pause ] && { echo "paused: .loop-pause is present; remove it and run again to resume"; break; }
-      if '{{source_directory()}}/prototyping.sh'; then [ -n "$proto" ] || echo 'waiting: the owner is prototyping (a proto/ branch is in use)'; proto=1; nap; continue; fi; proto=''; n=''; held=''; [ "$MAX_OPEN_PRS" = 0 ] || OPEN=$(gh pr list --state open --limit 200 --json number,headRefName,labels 2>/dev/null) || OPEN=''
+      if '{{source_directory()}}/prototyping.sh'; then [ -n "$proto" ] || echo 'waiting: the owner is prototyping (a proto/ branch is in use)'; proto=1; nap; continue; fi; proto=''; n=''; held=''; LINE=$(node "$PROMPTS/../hooks/issue-gate.mjs" line 2>&1 >/dev/null); [ $? = 2 ] || LINE=''; [ "$MAX_OPEN_PRS" = 0 ] && [ -z "$LINE" ] || OPEN=$(gh pr list --state open --limit 200 --json number,headRefName,labels 2>/dev/null) || OPEN=''
       for s in $slices; do [ -n "${DONE[$s]:-}" ] && continue; ok=1; base=''
         for b in $(gh api "repos/$R/issues/$s/dependencies/blocked_by" --jq '.[]|select(.state=="open")|.number'); do [ -n "${DONE[$b]:-}" ] && [ "${QUEUE_OWNS_REVIEW:-}" != 1 ] && base=loop/$b || ok=0; done
         [ $ok = 1 ] && { room "$s" && { n=$s; break; }; held=$s; }; done
-      [ -z "$n" ] && [ -n "$held" ] && { [ -n "$until" ] || { until=$((SECONDS+DRAIN_SECS)); echo "waiting before #$held: MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are open"; }
-        [ "$SECONDS" -lt "$until" ] || { echo "stopped before #$held: MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are still open after DRAIN_SECS=$DRAIN_SECS; review, fix or merge them, then run again"; break; }
+      [ -z "$n" ] && [ -n "$held" ] && { [ -n "$until" ] || { until=$((SECONDS+DRAIN_SECS)); echo "waiting before #$held: ${LINE:-MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are open}"; }
+        [ "$SECONDS" -lt "$until" ] || { [ -z "$LINE" ] || { echo "stopped before #$held after DRAIN_SECS=$DRAIN_SECS: $LINE"; break; }; echo "stopped before #$held: MAX_OPEN_PRS=$MAX_OPEN_PRS PRs are still open after DRAIN_SECS=$DRAIN_SECS; review, fix or merge them, then run again"; break; }
         nap; queue; continue; } # then choose again: what merged meanwhile changes the slice and its base
       [ -z "$n" ] && break; until=''; queue; PR=''; LOG=''; prev=''; WT=${LOOP_WORKTREES:-.worktrees}/loop-$n; BR=loop/$n; src=${base:-origin/$DEF}
       git fetch -q origin || exit 1 # resume: an existing worktree, local branch or pushed branch is reused, and so is its PR

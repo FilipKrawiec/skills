@@ -41,6 +41,7 @@ else if (c1 === 'api' && pos[1].endsWith('/blocked_by')) out((s.blockedBy[pos[1]
 else if (c1 === 'api' && pos[1].endsWith('/required_status_checks')) { if (s.plan403) { console.log('{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'); process.exit(1); } if (s.noProtection) process.exit(1); out({ contexts: s.requiredChecks }); }
 else if (c1 === 'api' && pos[1].includes('/rules/branches/')) out(s.rules || []);
 else if (c1 === 'api' && /\\/issues\\/\\d+$/.test(pos[1])) out(s.issues[pos[1].split('/').pop()]);
+else if (c1 === 'api' && pos[1].includes('labels=line:stopped')) { s.linePolls = (s.linePolls || 0) + 1; save(); out(s.linePolls > (s.stoppedFor ?? Infinity) ? [] : s.stopped || []); }
 else if (c1 === 'issue') out({ url: 'https://github.com/o/r/issues/' + pos[2], ...s.issues[pos[2]] });
 else if (c1 === 'pr' && c2 === 'list' && /isDraft|labels/.test(flag('--json') || '')) { s.reviewPolls = (s.reviewPolls || 0) + 1; save(); if (s.inReviewFails) process.exit(1); out(s.inReview || s.prs.filter(p => !p.merged).map(p => ({ number: p.number, isDraft: !p.ready, headRefName: p.head, labels: p.labels.map(name => ({ name })) }))); }
 else if (c1 === 'pr' && c2 === 'list' && /mergeStateStatus/.test(flag('--json') || '')) { const l = s.autoPrs || []; s.autoPrs = l.filter(p => p.mergeStateStatus !== 'BLOCKED'); save(); out(l); } // a PR just updated is in checks for one poll, then merges
@@ -771,6 +772,21 @@ test('at MAX_OPEN_PRS a bug or a slice whose PR is open goes before a new slice,
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(log()[0] ?? '', new RegExp(`^implementer issue=${next} `), r.stdout);
   }
+});
+
+test('stop_line: while the default branch is red only a bug or a slice whose PR is open starts', t => {
+  const issue = (number, labels = []) => ({ number, title: `slice ${number}`, body: 'Do it', state: 'open', labels });
+  const issues = { 100: issue(100), 201: issue(201), 202: issue(202) }; const stopped = [{ number: 7, title: 'nightly is red' }];
+  const env = { POLL_SECS: '0', DRAIN_SECS: '1', QUEUE_OWNS_REVIEW: '1' };
+  const sessions = (state, setting) => { const s = proving(t, { blockedBy: {}, subIssues: [201, 202], issues, stopped, ...state }, setting ?? 'stop_line=1\n'); const r = s.run(env); assert.equal(r.status, 0, r.stdout + r.stderr); return { out: r.stdout, built: s.log().map(l => l.match(/^implementer issue=(\d+)/)?.[1]).filter(Boolean) }; };
+  const held = sessions({});
+  assert.deepEqual(held.built, []);
+  assert.match(held.out, /waiting before #202: .*default branch is red: #7 \(nightly is red\)/);
+  assert.match(held.out, /stopped before #202 after DRAIN_SECS=1: .*#7/);
+  assert.deepEqual(sessions({ issues: { ...issues, 202: issue(202, [{ name: 'type:bug' }]) } }).built, ['202']);
+  assert.deepEqual(sessions({ prs: [openPr(252, { head: 'loop/202' })] }).built, ['202']);
+  assert.deepEqual(sessions({}, '').built, ['201', '202']);
+  assert.deepEqual(sessions({ stoppedFor: 1 }).built, ['201', '202'], 'the run goes on by itself once the bug is closed');
 });
 
 // A worktree on a proto/ branch, last committed to and touched `minutes` ago.

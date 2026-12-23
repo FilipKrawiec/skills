@@ -3,11 +3,14 @@
 //   hook (PreToolUse, JSON on stdin)   exit 2 refuses the call, with the reason on stderr
 //   issue-gate.mjs proof-form          the section `require_proof` asks for, to fill in; nothing where the project doesn't ask
 //   issue-gate.mjs proof               exit 2 when the PR body on stdin lacks the proof `require_proof` asks for, for a script that marks PRs ready
+//   issue-gate.mjs line                exit 2 and the open `line:stopped` issues while `stop_line` holds new work, for a script that starts work
 //   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
 //                                      for the branch and names the PRs handed back for someone to finish first
 // The marker file may set the project's limits, one per line, each off when absent:
 //   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue and on a `proto/` branch; those that wait for the owner don't count
 //   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
+//   stop_line=1             `start` refuses while an open issue has the label `line:stopped` (the default branch is red), except for a `type:bug`
+//                           issue, on a `proto/` branch and for work already under way
 //   require_proof=1         a PR leaves draft only when its body proves each criterion of its issue (`build`, Hand over)
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -22,7 +25,7 @@ const gatedRoot = dir => {
   const root = attempt('git', ['rev-parse', '--show-toplevel'], dir);
   return root && existsSync(join(root, '.agents/issue-gate')) ? root : null;
 };
-const LIMITS = ['max_open_prs', 'max_changed_lines', 'require_proof'];
+const LIMITS = ['max_open_prs', 'max_changed_lines', 'stop_line', 'require_proof'];
 const settings = root => readFileSync(join(root, '.agents/issue-gate'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'))
   .map(line => ({ line, name: line.split('=')[0].trim(), value: line.match(/=\s*(\d+)$/)?.[1] }));
 const limit = (root, name) => Number(settings(root).find(setting => setting.name === name)?.value ?? 0);
@@ -56,7 +59,7 @@ function start(number) {
   for (const { line, name, value } of root ? settings(root) : []) {
     if (!LIMITS.includes(name) || !value) console.error(`issue-gate: .agents/issue-gate sets nothing with '${line}': write <${LIMITS.join('|')}>=<number>.`);
   }
-  const others = root && issue ? openPullRequests(root).filter(pr => pr.ref !== branch) : [];
+  const open = root && issue ? openPullRequests(root) : [], others = open.filter(pr => pr.ref !== branch);
   const started = others.find(pr => closes(pr, number));
   if (started) {
     refuse(`#${started.number} is already open for #${number}. Continue it: check out its branch, ${started.ref}, and run this again there. ` +
@@ -65,6 +68,9 @@ function start(number) {
   // A prototype (`prototype`, on `proto/<slug>`) opens no PR, so it waits for none.
   const prototype = branch.startsWith('proto/');
   const feature = issue && !issue.labels.includes('type:bug') && !prototype;
+  const underWay = open.length > others.length || attempt('git', ['config', `branch.${branch}.issue`], cwd) === number;
+  const stopped = feature && !underWay && lineStopped(root);
+  if (stopped) refuse(`${stopped} Fix it before new work; if a session is on it already, stop here and say that this issue waits for it.`);
   if (feature) checkOpenPullRequests(root, others);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);
   const found = issue && board(cwd);
@@ -99,6 +105,14 @@ function handedBack(root, pr) {
   const out = attempt('gh', ['api', '--paginate', `repos/{owner}/{repo}/issues/${pr.number}/comments?per_page=100`, '--jq',
     '.[].body|split("\n")[0]'], root);
   return (out ?? '').split('\n').some(line => /^<!-- [\w-]+:unfixed head=(\w+) -->/.exec(line)?.[1] === pr.sha);
+}
+
+// What stops the line, in words; null when nothing does or `gh` can't tell.
+function lineStopped(root) {
+  if (!root || !limit(root, 'stop_line')) return null;
+  const out = attempt('gh', ['api', 'repos/{owner}/{repo}/issues?state=open&labels=line:stopped&per_page=100', '--jq',
+    '.[]|select(.pull_request|not)|"#\\(.number) (\\(.title))"'], root);
+  return out ? `No new feature starts while the default branch is red: ${out.split('\n').join(', ')}.` : null;
 }
 
 // Finish before starting: every open PR drifts from the default branch while another one merges.
@@ -399,6 +413,7 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
 try {
   if (process.argv[2] === 'start') start(process.argv[3]);
   else if (process.argv[2] === 'proof-form') { const root = gatedRoot(process.cwd()); if (root && limit(root, 'require_proof')) console.log(FORM); }
+  else if (process.argv[2] === 'line') { const stopped = lineStopped(gatedRoot(process.cwd())); if (stopped) refuse(stopped); }
   else if (process.argv[2] === 'proof') checkProof(process.cwd(), { body: readFileSync(0, 'utf8') });
   else hook(JSON.parse(readFileSync(0, 'utf8')));
 } catch (error) {
