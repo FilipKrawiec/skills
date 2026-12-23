@@ -28,7 +28,7 @@ build_tools:
 
 ## Owner decisions
 
-The owner decides only the `spec` skill's reserved list: changed product or strategy intent (including an unfamiliar interaction direction), a new paid service or a budget increase, a weakened authority, credential, release or quality gate, and exact production approval. Everything else is delegated: slicing, routine engineering, technical ADRs and ready autonomous lanes. Record recommendations and continue.
+The owner decides only these: changed product or strategy intent (including an unfamiliar interaction direction), a new paid service or a budget increase, a weakened authority, credential, release or quality gate, and exact production approval. Everything else is delegated: slicing, routine engineering, technical ADRs and ready autonomous lanes. Record recommendations and continue.
 
 The owner is asked to act at three gates only: production release (exact production approval), force-push to a protected branch, and credential or permission changes.
 

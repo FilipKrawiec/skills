@@ -30,8 +30,8 @@ Goal: one issue becomes one finished PR, each criterion working in the product a
 ## 3. Hand over
 
 - Push once the whole outcome is done. The PR body starts with `Closes #<N>`. Where the project's gate asks for a `## Proof` section, it prints the form; a row you can't fill is work left. Tests only a person or real hardware can do go under `## Manual checks`; they never hold the PR.
-- Mark the PR ready when it is finished. Where the project has a merge queue, stop there: it reviews, tests and merges.
-- Without a queue, a fresh session reviews the PR with the `reviewer` agent's brief; once it approves, turn on auto-merge for that commit. Never review or approve your own work, and never bypass branch protection.
+- Where the project has a merge queue, mark the PR ready when it is finished and stop there: the queue reviews, tests and merges.
+- Without a queue, keep the PR a draft while a fresh session reviews it with the `reviewer` agent's brief; once it approves, mark the PR ready and turn on auto-merge for that commit. Never review or approve your own work, and never bypass branch protection.
 - A failed check, a conflict or a blocking finding on your PR is yours to fix on the same branch: merge the default branch in, never force-push. It is never the owner's step.
 
 End a turn only when the PR is handed over, or blocked on a named person or step.
