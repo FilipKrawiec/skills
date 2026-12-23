@@ -26,7 +26,7 @@ A script for every contract or role would turn this library into another runtime
 
 ## Consequences
 
-- Three skills remain (owner, 2026-12-23): `spec` writes issues, `build` delivers them and `prototype` tries ideas. Review follows the reviewer brief; a project keeps its own architecture and test rules.
+- Four skills remain (owner, 2026-12-23): `spec` writes issues, `build` delivers them, `prototype` tries ideas and `architecture` holds the owner's rules for how code is laid out. Review follows the reviewer brief; a project keeps its own test rules.
 - Always-needed instructions stay in the owning `SKILL.md`; references are conditional branches, not shared/injected procedures.
 - Consuming projects promote exact candidates through their native production controls. This plugin library releases on every verified push to `main` (see `docs/records/2026-10-19-release-on-main.md`), since hosts install only released versions.
 - Engineering guidance can improve independently; weakening authority, credentials, release or quality gates requires owner approval by effect, regardless of filename.

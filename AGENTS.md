@@ -1,5 +1,6 @@
 ---
 active_skills:
+  - architecture
   - spec
   - build
   - prototype
@@ -15,7 +16,7 @@ build_tools:
 
 ## Workflow
 
-`spec` writes the issue, `build` turns it into a finished PR, a fresh session reviews it by `plugins/common/workflow/agents/reviewer.md`, and GitHub merges it once `verify` passes. `prototype` is the fast lane before an issue: it skips the gates and never merges. `just loop` runs build for each open slice. An issue or PR labelled `lane:owner` waits for a step only the owner can do.
+`spec` writes the issue, `build` turns it into a finished PR, a fresh session reviews it by `plugins/common/workflow/agents/reviewer.md`, and GitHub merges it once `verify` passes. `architecture` holds the owner's rules for how code is laid out. `prototype` is the fast lane before an issue: it skips the gates and never merges. `just loop` runs build for each open slice. An issue or PR labelled `lane:owner` waits for a step only the owner can do.
 
 ## Verification
 
