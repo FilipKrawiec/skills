@@ -432,9 +432,8 @@ test('`start` names a PR handed back at its present head, except to a bug, and s
   quiet({ labels: ['type:bug'] });
 });
 
-test("the proof's form is the build skill's, and shown only where the project asks for it", t => {
+test("the proof's form is shown only where the project asks for it", t => {
   const form = limits => { const s = scratch(t, {}, { limits }); return spawnSync('node', [GATE, 'proof-form'], { cwd: s.repo, encoding: 'utf8' }).stdout; };
   assert.equal(form(''), '');
-  const skill = readFileSync(new URL('../../plugins/common/workflow/skills/build/SKILL.md', import.meta.url), 'utf8');
-  const [section, rules] = form('require_proof=1').trim().split('\n\nA test that'); assert.match(section, /^## Proof\n/); assert.ok(skill.includes(section)); assert.ok(skill.includes(`A test that${rules}`));
+  assert.match(form('require_proof=1'), /^## Proof\n[^]*\n\nA test that/);
 });

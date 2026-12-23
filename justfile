@@ -33,7 +33,7 @@ release:
     set -euo pipefail
     last=$(git tag --list 'v*' --sort=-v:refname | head -1)
     [ -z "$last" ] || [ -n "$(git rev-list "$last..HEAD")" ] || { echo "Nothing to release: $last is HEAD."; exit 0; }
-    cur=${last#v}; cur=${cur:-$(jq -r .version plugins/common/core/package-metadata.json)}
+    cur=${last#v}; cur=${cur:-$(jq -r .version plugins/common/workflow/package-metadata.json)}
     log=$(git log ${last:+"$last..HEAD"} --pretty=format:%B---SEP---)
     IFS=. read -r ma mi pa <<<"$cur"
     if grep -qE 'BREAKING CHANGE:|^[a-z]+(\([^)]+\))?!:' <<<"$log"; then v="$((ma+1)).0.0"

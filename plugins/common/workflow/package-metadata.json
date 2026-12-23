@@ -1,7 +1,7 @@
 {
   "name": "workflow",
   "version": "12.23.3",
-  "description": "Spec, test-first build, independent review, ship and improve for issue-led delivery.",
+  "description": "Issues, build with tests, independent review and fast prototypes for issue-led delivery.",
   "license": "UNLICENSED",
   "keywords": [
     "skills",

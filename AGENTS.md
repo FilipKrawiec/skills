@@ -1,13 +1,8 @@
 ---
 active_skills:
-  - architecture
-  - tdd
   - spec
   - build
-  - ship
-  - improve
   - prototype
-  - teach-me
 
 build_tools:
   just:
@@ -20,7 +15,7 @@ build_tools:
 
 ## Workflow
 
-Define, Spec, Build, Ship, Improve. Define is the owner's: the outcome or epic. `spec`, `build`, `ship` and `improve` cover the rest, with `architecture` and `tdd` as their rules. `prototype` is the fast lane before Spec: it skips the gates, never merges, and hands what it proves to `spec`. The `just` loop (`just loop <epic>`) runs Build for each open slice. The AI review is Build's verify step, a fresh session on the PR head. Once the review approves, the loop marks the PR ready and enables squash auto-merge, so GitHub merges it when `verify` passes; `ship` then confirms the deploy and closes the issues. AFK is the default; an issue labelled `lane:owner` waits for a step only the owner can do (`spec`), and a PR with it waits for the owner's merge. Production release and credential changes stay owner gates.
+`spec` writes the issue, `build` turns it into a finished PR, a fresh session reviews it by `plugins/common/workflow/agents/reviewer.md`, and GitHub merges it once `verify` passes. `prototype` is the fast lane before an issue: it skips the gates and never merges. `just loop` runs build for each open slice. An issue or PR labelled `lane:owner` waits for a step only the owner can do.
 
 ## Verification
 
