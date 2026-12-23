@@ -24,6 +24,7 @@ test('a workflow is red from a failed run until the next that passes, inside the
   assert.deepEqual(redHours(runs, from, to), { hours: 48, redNow: true }); // red at the start through to 9 March, then the last day
   assert.deepEqual(redHours(runs.slice(0, 3), from, to), { hours: 24, redNow: false });
   assert.deepEqual(redHours([], from, to), { hours: 0, redNow: false });
+  for (const conclusion of ['timed_out', 'startup_failure']) assert.deepEqual(redHours([run('nightly', conclusion, '2026-03-14T00:00:00Z')], from, to), { hours: 24, redNow: true });
 });
 
 test('the scorecard counts the window alone and traces fixes and bugs to recent merges', () => {
@@ -33,19 +34,26 @@ test('the scorecard counts the window alone and traces fixes and bugs to recent 
     pull(3, 'fix: what #1 broke', '2026-03-10T00:00:00Z', '2026-03-10T04:00:00Z', ['<!-- loop:verdict head=a changes -->', '<!-- loop:verdict head=b approved -->', 'cost: unreported']),
     pull(4, 'fix: after #3', '2026-03-11T00:00:00Z', '2026-03-11T06:00:00Z', [], 'Closes #4'),
     pull(5, 'docs: c', '2026-03-12T00:00:00Z', '2026-03-12T10:00:00Z'),
+    pull(10, 'fix: #1 again, over 7 days after it', '2026-03-13T00:00:00Z', '2026-03-13T00:00:01Z'),
   ], bugs: [{ number: 6, title: 'fix: crash', body: 'since #3', created_at: '2026-03-11T00:00:00Z' }, { number: 7, title: 'fix: old', body: 'seen in #99', created_at: '2026-03-12T00:00:00Z' },
-    { number: 8, title: 'fix: early', body: 'names #5 before it merged', created_at: '2026-03-11T00:00:00Z' }],
-  runs: [run('nightly', 'failure', '2026-03-14T00:00:00Z'), run('nightly', 'success', '2026-03-13T00:00:00Z'), run('drift', 'failure', '2026-03-02T00:00:00Z')] });
-  assert.deepEqual({ ...s, scheduled: undefined }, { days: 7, merged: 4, medianHours: 6, slowHours: 10, fixes: 2, quickFixes: 1, bugs: 3, tracedBugs: 1, reviewed: 2, firstPass: 1,
+    { number: 8, title: 'fix: early', body: 'names #5 before it merged', created_at: '2026-03-11T00:00:00Z' },
+    { number: 9, title: 'fix: late', body: 'from #1, merged over 7 days before', created_at: '2026-03-13T00:00:01Z' }],
+  runs: [run('nightly', 'failure', '2026-03-14T00:00:00Z'), run('nightly', 'success', '2026-03-13T00:00:00Z'), run('nightly', 'timed_out', '2026-03-12T00:00:00Z'), run('drift', 'failure', '2026-03-02T00:00:00Z')] });
+  assert.deepEqual({ ...s, scheduled: undefined }, { days: 7, merged: 5, medianHours: 4, slowHours: 10, fixes: 3, quickFixes: 1, bugs: 4, tracedBugs: 1, reviewed: 2, firstPass: 1,
     rounds: 3, usd: 2, withCost: 1, unreported: 1, scheduled: undefined });
-  assert.deepEqual(s.scheduled, [{ name: 'nightly', runs: 2, failed: 1, hours: 24, redNow: true }, { name: 'drift', runs: 0, failed: 0, hours: 168, redNow: true }]);
+  assert.deepEqual(s.scheduled, [{ name: 'nightly', runs: 3, failed: 2, hours: 48, redNow: true }, { name: 'drift', runs: 0, failed: 0, hours: 168, redNow: true }]);
   const text = render('o/r', s, to);
   assert.match(text, /Delivery scorecard: o\/r, 7 days to 2026-03-15/);
-  assert.match(text, /\| Fix PRs \| 2 of 4 \(50%\); 1 name a PR merged in the 7 days before \|/);
+  assert.match(text, /\| Fix PRs \| 3 of 5 \(60%\); 1 name a PR merged in the 7 days before \|/);
   assert.match(text, /\| Scheduled `drift` \| 0 of 0 runs failed; red 168 h of 168; red now \|/);
   assert.match(text, /\| First review approved \| 1 of 2 \(50%\) \|/);
 });
 
 test('an empty window prints without dividing by nothing', () => {
   assert.match(render('o/r', score({ pulls: [], bugs: [], runs: [], from, to }), to), /\| Merged PRs \| 0, 0\.0 a day \|[\s\S]*median n\/a h[\s\S]*First review approved \| none \|/);
+});
+
+test('the median of an even count lies between the two middle values', () => {
+  const pulls = [2, 4, 6, 10].map((hours, i) => pull(i + 1, 'feat: x', '2026-03-10T00:00:00Z', new Date(at('2026-03-10T00:00:00Z') + hours * 36e5).toISOString()));
+  assert.equal(score({ pulls, bugs: [], runs: [], from, to }).medianHours, 5);
 });

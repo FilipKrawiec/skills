@@ -13,7 +13,9 @@ const WEEK = 7 * 864e5;
 const at = stamp => Date.parse(stamp);
 const isFix = pull => /^(fix|revert)(\(.*\))?!?:/.test(pull.title);
 const named = text => [...(text || '').matchAll(/#(\d+)/g)].map(match => Number(match[1]));
-const middle = (sorted, share) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] : null;
+const median = sorted => sorted.length ? (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2 : null;
+const slowest = (sorted, share) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] : null;
+const failed = run => ['failure', 'timed_out', 'startup_failure'].includes(run.conclusion); // a run cancelled or skipped says nothing either way
 
 // Each reviewed head's last verdict, in the order the heads were first reviewed.
 export function verdicts(comments) {
@@ -30,12 +32,12 @@ export function cost(comments) {
   return { usd: figures.reduce((sum, usd) => sum + usd, 0), reported: figures.length > 0, unreported: comments.filter(body => /^cost: unreported\s*$/m.test(body)).length };
 }
 
-// Hours inside [from, to] during which a workflow's latest finished scheduled run was a failure. `runs` may start before `from`.
+// Hours inside [from, to] during which a workflow's latest scheduled run to pass or fail had failed (timed out and never started count as failed). `runs` may start before `from`.
 export function redHours(runs, from, to) {
   let red = 0, since = null;
-  for (const run of [...runs].filter(run => run.conclusion === 'success' || run.conclusion === 'failure').sort((a, b) => at(a.updated_at) - at(b.updated_at))) {
+  for (const run of [...runs].filter(run => run.conclusion === 'success' || failed(run)).sort((a, b) => at(a.updated_at) - at(b.updated_at))) {
     const ended = Math.min(Math.max(at(run.updated_at), from), to);
-    if (run.conclusion === 'failure') since ??= ended;
+    if (failed(run)) since ??= ended;
     else if (since !== null) { red += ended - since; since = null; }
   }
   return { hours: (red + (since === null ? 0 : to - since)) / 36e5, redNow: since !== null };
@@ -54,7 +56,7 @@ export function score({ pulls, bugs, runs, from, to }) {
   const workflows = {};
   for (const run of runs) (workflows[run.name] ??= []).push(run);
   return {
-    days: (to - from) / 864e5, merged: merged.length, medianHours: middle(hours, 0.5), slowHours: middle(hours, 0.9),
+    days: (to - from) / 864e5, merged: merged.length, medianHours: median(hours), slowHours: slowest(hours, 0.9),
     fixes: merged.filter(isFix).length,
     quickFixes: merged.filter(pull => isFix(pull) && recent(`${pull.title} ${pull.body}`, at(pull.merged_at), pull.number, origin => !isFix(origin))).length,
     bugs: bugs.length, tracedBugs: bugs.filter(bug => recent(`${bug.title} ${bug.body}`, at(bug.created_at))).length,
@@ -62,7 +64,7 @@ export function score({ pulls, bugs, runs, from, to }) {
     rounds: reviewed.reduce((sum, heads) => sum + heads.length, 0),
     usd: costs.reduce((sum, one) => sum + one.usd, 0), withCost: costs.filter(one => one.reported).length, unreported: costs.reduce((sum, one) => sum + one.unreported, 0),
     scheduled: Object.entries(workflows).map(([name, all]) => { const inside = all.filter(run => at(run.created_at) >= from && run.conclusion);
-      return { name, runs: inside.length, failed: inside.filter(run => run.conclusion === 'failure').length, ...redHours(all, from, to) }; }).filter(one => one.runs || one.redNow),
+      return { name, runs: inside.length, failed: inside.filter(failed).length, ...redHours(all, from, to) }; }).filter(one => one.runs || one.redNow),
   };
 }
 
@@ -92,7 +94,8 @@ function pages(path, pick, list = page => page) {
   for (let page = 1; ; page++) {
     const got = list(gh(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`, pick));
     all.push(...got);
-    if (got.length < 100 || page === 10) return all; // the search API ends at 1,000 results
+    if (got.length === 100 && page === 10) console.error(`scorecard: stopped at 1,000 results of ${path.split('?')[0]}; shorten DAYS`); // where the search API ends
+    if (got.length < 100 || page === 10) return all;
   }
 }
 
@@ -100,7 +103,6 @@ function collect(repo, from, to, bugLabel) {
   const day = time => new Date(time).toISOString().slice(0, 19) + 'Z', q = text => encodeURIComponent(`repo:${repo} ${text}`);
   const found = '[.items[]|{number,title,body,created_at,merged_at:.pull_request.merged_at}]';
   const pulls = pages(`search/issues?q=${q(`is:pr is:merged merged:${day(from - WEEK)}..${day(to)}`)}`, found);
-  if (pulls.length === 1000) console.error('scorecard: over 1,000 merged PRs in reach; shorten DAYS');
   for (const pull of pulls) pull.comments = at(pull.merged_at) >= from ? pages(`repos/${repo}/issues/${pull.number}/comments`, '[.[].body]') : [];
   const bugs = pages(`search/issues?q=${q(`is:issue label:"${bugLabel}" created:${day(from)}..${day(to)}`)}`, found);
   const runs = pages(`repos/${repo}/actions/runs?event=schedule&created=${encodeURIComponent(`${day(from - WEEK)}..${day(to)}`)}`,
