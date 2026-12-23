@@ -17,7 +17,11 @@ Take the first that has work an agent can do now; the board's priority, then its
 
 ## Slice
 
-Slice an epic when its turn comes, without asking. Create only the issues that can start now, one per outcome a user can observe, as native sub-issues with their blockers linked. Create the rest as those land. Together they cover every criterion.
+Slice an epic when its turn comes, without asking.
+
+First comment its design on it, opening `<!-- workflow:design-note -->`: the parts that change, what already exists and is reused, by path, and what is moved to a shared home. A fresh session with the `reviewer` agent's brief checks it against the code before any issue is cut, since a wrong plan costs every issue built on it. Fix what it finds until it answers approved; a standalone issue needs none of this.
+
+Create only the issues that can start now, one per outcome a user can observe, as native sub-issues with their blockers linked. Create the rest as those land. Together they cover every criterion.
 
 ## Close
 

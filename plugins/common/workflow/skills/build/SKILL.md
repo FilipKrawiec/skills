@@ -17,7 +17,8 @@ Goal: one issue becomes one finished PR, each criterion working in the product a
 
 ## 2. Implement
 
-- Write each criterion's test with its code, through the public interface, expecting what the issue says. It must fail when that code is taken out. A bug starts with a test that reproduces it.
+- Write each criterion's test with its code, through the public interface, expecting what the issue says. It must fail when that code is taken out. A bug starts with a test that reproduces it. Test the refused input and the failure path too, not only the case that works.
+- Before the push, test or remove each changed line the project's coverage check counts; missed lines are a common cause of a failed check.
 - Use real domain objects, and hand-written fakes only for what is outside (network, database, device). Wait for an event or a state, never for time. Fix a flaky test; a rerun is not a fix.
 - Run only the tests you touch, then the project's fix command. CI runs the rest after the push.
 - Build only what the issue asks; anything else becomes its own issue.
