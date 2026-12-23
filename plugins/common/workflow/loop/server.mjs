@@ -80,7 +80,7 @@ export function pass(io, settings, state) {
   const open = world.pulls.filter(pr => !unfinished(pr) && !pr.labels.some(name => skip.includes(name))).length;
   for (const issue of start) {
     if (Object.keys(state.running).length >= sessions) break;
-    if (open + Object.keys(state.running).length >= maxOpenPrs) { io.say(`waiting: ${open} PRs are open, the limit is ${maxOpenPrs}`); break; }
+    if (open >= maxOpenPrs) { io.say(`waiting: ${open} PRs are open, the limit is ${maxOpenPrs}`); break; }
     state.running[issue.number] = { ...io.build(issue, settings), since: io.now() };
     io.save(state); // before the next start: a server stopped in between must still know this builder
     started.push(issue.number);
