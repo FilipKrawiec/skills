@@ -8,6 +8,7 @@
 //   stagger 10          seconds between two starts
 //   skip                labels that keep an issue out: lane:owner, check:manual, review:hold
 //   board               { "owner": "...", "number": 5 }: its order, highest priority first, Todo before Backlog; a Backlog issue under an epic waits its turn, and no other card starts
+// While an open issue has the label `line:stopped`, which a project's CI sets when the default branch is red, that issue goes first, and only `type:bug` issues and drafts to finish start beside it.
 // Run it in a checkout of its own, on a detached HEAD: it moves that to the default branch before each start. A builder gets no ANTHROPIC_* or
 // CLAUDE* variable of the server's, so it uses the stored login. It ends when this file changes, for launchd or systemd to start the new one.
 // It keeps its state in <git dir>/builder-server/, so a restart finds the builders that still run. A builder that leaves no PR is tried three
@@ -31,6 +32,7 @@ const unfinished = pr => pr.draft && /^loop\/\d+$/.test(pr.head) && !pr.labels.l
 export function ready({ issues, pulls, cards, state, skip }) {
   const taken = new Set(pulls.filter(pr => !unfinished(pr)).flatMap(pr => [Number(/^loop\/(\d+)$/.exec(pr.head)?.[1]), ...[...(pr.body ?? '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map(m => Number(m[1]))]));
   const board = new Map(cards?.map((card, at) => [card.number, { ...card, at }]));
+  const red = issues.find(issue => issue.labels.includes('line:stopped'));
   const why = issue => {
     const label = issue.labels.find(name => name === 'type:epic' || skip.includes(name));
     const status = board.get(issue.number)?.status;
@@ -40,6 +42,7 @@ export function ready({ issues, pulls, cards, state, skip }) {
     if (issue.blockers) return 'blocked by an open issue';
     if (state.running[issue.number]) return 'being built';
     if (taken.has(issue.number)) return 'has an open PR';
+    if (red && !issue.labels.some(name => ['type:bug', 'line:stopped'].includes(name)) && !pulls.some(pr => pr.head === `loop/${issue.number}`)) return `waits for #${red.number}: the default branch is red`;
     if (tried?.times >= TRIES && tried.updated === issue.updated) return `failed ${tried.times} times`;
     if (status === 'Backlog' && issue.parent) return 'waits its turn in Backlog';
     if (status && !STARTS.includes(status) && !tried) return `card in ${status}`; // a failed builder's own card stays In progress
@@ -47,7 +50,7 @@ export function ready({ issues, pulls, cards, state, skip }) {
   };
   const start = [], left = [];
   for (const issue of issues) { const reason = why(issue); if (reason) left.push({ number: issue.number, reason }); else start.push(issue); }
-  const key = issue => { const card = board.get(issue.number); return [state.failed[issue.number] ? state.failed[issue.number].times + 1 : 0, place(PRIORITY, name => name.test(card?.priority ?? '')), place(STARTS, name => name === card?.status), card?.at ?? Infinity, issue.number]; };
+  const key = issue => { const card = board.get(issue.number); return [issue.labels.includes('line:stopped') ? 0 : 1, state.failed[issue.number] ? state.failed[issue.number].times + 1 : 0, place(PRIORITY, name => name.test(card?.priority ?? '')), place(STARTS, name => name === card?.status), card?.at ?? Infinity, issue.number]; };
   start.sort((a, b) => { const x = key(a), y = key(b), at = x.findIndex((v, i) => v !== y[i]); return at < 0 ? 0 : x[at] < y[at] ? -1 : 1; });
   return { start, left };
 }

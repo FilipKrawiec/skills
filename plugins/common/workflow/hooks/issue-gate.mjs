@@ -4,7 +4,8 @@
 //   issue-gate.mjs proof-form          the section `require_proof` asks for, to fill in; nothing where the project doesn't ask
 //   issue-gate.mjs proof               exit 2 when the PR body on stdin lacks the proof `require_proof` asks for, for a script that marks PRs ready
 //   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
-//                                      for the branch and names the PRs handed back for someone to finish first
+//                                      for the branch and names the PRs handed back for someone to finish first; while an open issue has the
+//                                      label `line:stopped` (a red default branch), only that issue, a `type:bug`, a prototype or work under way starts
 // The marker file may set the project's limits, one per line, each off when absent:
 //   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue and on a `proto/` branch; those that wait for the owner don't count
 //   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
@@ -56,7 +57,7 @@ function start(number) {
   for (const { line, name, value } of root ? settings(root) : []) {
     if (!LIMITS.includes(name) || !value) console.error(`issue-gate: .agents/issue-gate sets nothing with '${line}': write <${LIMITS.join('|')}>=<number>.`);
   }
-  const others = root && issue ? openPullRequests(root).filter(pr => pr.ref !== branch) : [];
+  const open = root && issue ? openPullRequests(root) : [], others = open.filter(pr => pr.ref !== branch);
   const started = others.find(pr => closes(pr, number));
   if (started) {
     refuse(`#${started.number} is already open for #${number}. Continue it: check out its branch, ${started.ref}, and run this again there. ` +
@@ -65,6 +66,9 @@ function start(number) {
   // A prototype (`prototype`, on `proto/<slug>`) opens no PR, so it waits for none.
   const prototype = branch.startsWith('proto/');
   const feature = issue && !issue.labels.includes('type:bug') && !prototype;
+  const underWay = open.length > others.length || attempt('git', ['config', `branch.${branch}.issue`], cwd) === number;
+  const stopped = feature && root && !underWay && !issue.labels.includes('line:stopped') && lineStopped(root);
+  if (stopped) refuse(`${stopped} Fix it before new work; if a session is on it already, stop here and say that this issue waits for it.`);
   if (feature) checkOpenPullRequests(root, others);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);
   const found = issue && board(cwd);
@@ -99,6 +103,13 @@ function handedBack(root, pr) {
   const out = attempt('gh', ['api', '--paginate', `repos/{owner}/{repo}/issues/${pr.number}/comments?per_page=100`, '--jq',
     '.[].body|split("\n")[0]'], root);
   return (out ?? '').split('\n').some(line => /^<!-- [\w-]+:unfixed head=(\w+) -->/.exec(line)?.[1] === pr.sha);
+}
+
+// What stops the line, in words; null when nothing does or `gh` can't tell.
+function lineStopped(root) {
+  const out = attempt('gh', ['api', 'repos/{owner}/{repo}/issues?state=open&labels=line:stopped&per_page=100', '--jq',
+    '.[]|select(.pull_request|not)|"#\\(.number) (\\(.title))"'], root);
+  return out ? `No new feature starts while the default branch is red: ${out.split('\n').join(', ')}.` : null;
 }
 
 // Finish before starting: every open PR drifts from the default branch while another one merges.

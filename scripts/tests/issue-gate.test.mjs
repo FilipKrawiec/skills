@@ -32,6 +32,7 @@ else if (a[0] === 'api' && (a[3]?.includes('{body}') || a[3]?.startsWith('.body'
   if (body !== undefined) console.log(kind === 'issues' ? body : JSON.stringify({ body }));
 }
 else if (a[0] === 'api' && /pulls/.test(a[1])) s.open ? console.log(JSON.stringify(s.open)) : process.exit(1);
+else if (a[0] === 'api' && a[1].includes('labels=line:stopped')) s.lineFails ? process.exit(1) : console.log((s.stopped ?? []).join('\\n'));
 else if (a[0] === 'api' && a.some(arg => /\\/comments/.test(arg))) console.log((s.comments?.[a.join(' ').match(/issues\\/(\\d+)/)[1]] ?? []).join('\\n'));
 else if (a[0] === 'api') console.log(JSON.stringify({ state: s.state, url: s.url ?? 'https://github.com/o/r/issues/3', labels: s.labels ?? [] }));
 else if (s.noGraphql) process.exit(1);
@@ -137,6 +138,36 @@ test('a bug, the PR of this branch, PRs that wait for the owner, an unreadable l
     [{}, { limits }],
     [{ open: full }, {}],
   ]) assert.equal(scratch(t, state, options).start('12').status, 0, JSON.stringify([state, options]));
+});
+
+test('`start` refuses a feature while the line is stopped, names the bug, and records nothing', t => {
+  const s = scratch(t, { stopped: ['#7 (nightly is red)', '#9 (drift)'] });
+  const refused = s.start('12');
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /No new feature starts while the default branch is red: #7 \(nightly is red\), #9 \(drift\)\. Fix it before new work/);
+  assert.equal(s.edit(), 2);
+  assert.equal(s.log(), '');
+});
+
+test('a stopped line lets a bug, a prototype and work under way start, and stops nothing in another repository or without an answer', t => {
+  const stopped = ['#7 (nightly is red)'];
+  for (const [state, options, prepare] of [
+    [{ stopped, labels: ['type:bug'] }],
+    [{ stopped, labels: ['line:stopped'] }],
+    [{ stopped }, {}, s => s.git('symbolic-ref', 'HEAD', 'refs/heads/proto/dial')],
+    [{ stopped, open: [open(1, 'work')] }],
+    [{ stopped }, {}, s => s.git('config', 'branch.work.issue', '12')],
+    [{ stopped }, { gated: false }],
+    [{ stopped, lineFails: true }],
+    [{}],
+  ]) {
+    const s = scratch(t, state, options);
+    prepare?.(s);
+    assert.equal(s.start('12').status, 0, JSON.stringify([state, options]));
+  }
+  const other = scratch(t, { stopped });
+  other.git('config', 'branch.work.issue', '11');
+  assert.equal(other.start('12').status, 2, 'a branch of another issue is new work');
 });
 
 test('a prototype starts at the limit, for it opens no PR', t => {
