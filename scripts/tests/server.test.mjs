@@ -169,3 +169,15 @@ test('before a start it moves its own detached checkout to the default branch, a
     assert.equal(readFileSync(join(at, 'f'), 'utf8'), own ? 'new' : 'edited');
   }
 });
+
+test('it reads the board: a card in work is left alone, and the highest priority starts first', t => {
+  const { root, env } = checkout(t, { sessions: 3, board: { owner: 'o', number: 5 } }, [1, 2, 3]);
+  const card = (number, status, priority) => ({ status: { name: status }, priority: priority && { name: priority }, content: { number } });
+  const page = nodes => ({ data: { repositoryOwner: { projectV2: { items: { nodes } } } } });
+  writeFileSync(join(root, 'board.json'), JSON.stringify([page([card(1, 'In progress'), card(2, 'Todo')]), page([card(3, 'Backlog', 'P0'), { content: {} }])]));
+  const gh = join(root, 'bin/gh');
+  writeFileSync(gh, readFileSync(gh, 'utf8').replace('case "$*" in', `case "$*" in *graphql*owner=o*number=5*) cat "${root}/board.json" ;;`));
+  const r = spawnSync(process.execPath, [server, '--dry-run'], { cwd: root, env, encoding: 'utf8' });
+  assert.deepEqual([...r.stdout.matchAll(/#(\d) started/g)].map(m => m[1]), ['3', '2'], r.stdout + r.stderr);
+  assert.match(r.stdout, /#1 card in In progress/);
+});
