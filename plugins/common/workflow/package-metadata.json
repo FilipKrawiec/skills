@@ -1,6 +1,6 @@
 {
   "name": "workflow",
-  "version": "13.1.2",
+  "version": "13.1.3",
   "description": "Issues, build with tests, independent review and fast prototypes for issue-led delivery.",
   "license": "UNLICENSED",
   "keywords": [
