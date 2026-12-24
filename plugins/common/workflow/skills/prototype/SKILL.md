@@ -10,7 +10,7 @@ Speed of feedback beats rigour here. A prototype is evidence for a decision, nev
 
 ## 1. Frame
 
-State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. File a short issue for the question first; no PR. It is AFK while you build; when the owner is away and a round is ready to try, add `lane:owner` with an `Owner step:` line saying what to open and the one question to answer, and remove it when they have answered.
+State in one line the question it answers (does this interaction feel right, can this approach work, A or B). Branch `proto/<slug>` from the default branch in its own worktree. File a short issue for the question first, no PR, and run `node <this plugin>/hooks/issue-gate.mjs start <N>` on the branch, again when you come back to it: the card goes to In progress and the issue gets the label `prototype`, which keeps builders off it. It is AFK while you build; when the owner is away and a round is ready to try, add `lane:owner` with an `Owner step:` line saying what to open and the one question to answer, and remove it when they have answered.
 
 **Exit gate:** the question is written down.
 
@@ -35,6 +35,7 @@ Never open a PR from the branch, draft or not, even when asked for "the PR" at t
 ## 3. Hand off
 
 - **Drop:** report the finding in one line, close the issue as not planned and delete the branch.
-- **Keep:** use `spec` with the branch as the reference. One outcome rewrites the question's issue; several make an epic, and the question's issue closes with a link to it. List everything the reference holds first, the faked parts too ([inventory.md](../spec/references/inventory.md)). `build` then delivers it from the default branch, with tests; it reads the prototype and never merges or cherry-picks it. Delete the branch once the issue or epic is closed.
+- **Keep:** use `spec` with the branch as the reference. One outcome rewrites the question's issue and takes its `prototype` label off; several make an epic, and the question's issue closes with a link to it. List everything the reference holds first, the faked parts too ([inventory.md](../spec/references/inventory.md)). `build` then delivers it from the default branch, with tests; it reads the prototype and never merges or cherry-picks it. Delete the branch once the issue or epic is closed.
+- **Neither yet:** the prototype isn't finished, so its card goes back to To do and the issue and branch stay. A session that ends does this by itself; when the owner stops and the session stays open, run `issue-gate.mjs park` on the branch.
 
-Report a **Summary** (the answer, its evidence and the branch) and a **Decision** (the filed issue, or drop; "Nothing needed." when the owner already chose).
+Report a **Summary** (the answer, its evidence and the branch) and a **Decision** (the filed issue, drop, or back in To do; "Nothing needed." when the owner already chose).

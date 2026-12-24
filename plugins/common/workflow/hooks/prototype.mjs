@@ -2,8 +2,9 @@
 // Holds the `prototype` skill's "no tests and no checks" on a `proto/<slug>` branch, where a rule only read wears off in a long session.
 //   PreToolUse Bash                exit 2 refuses a command that runs tests or a check, unless OWNER_ASKED=1 stands before it
 //   SessionStart compact, resume   prints the skill's Iterate rules again, in their own words
+//   SessionEnd                     puts an unfinished prototype's card back to To do (`issue-gate.mjs park`)
 // A project adds its own checks in `.agents/prototype-checks`, one command per line as it is typed (`just quick`); `#` starts a comment.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +66,11 @@ const folder = (command, cwd) => [...command.matchAll(/(?:^|[;&\n(])\s*cd\s+(?:"
   .reduce((dir, [, a, b, c]) => { const next = resolve(dir, expanded(command, a ?? b ?? c)); return existsSync(next) ? next : dir; }, cwd);
 
 function main({ hook_event_name: event, tool_input: input = {}, cwd = process.cwd() }) {
+  if (event === 'SessionEnd') {
+    // On its own: a session that ends waits about a second for its hooks, and GitHub may take longer.
+    if (prototypes(cwd)) spawn(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'issue-gate.mjs'), 'park'], { cwd, detached: true, stdio: 'ignore' }).unref();
+    return;
+  }
   if (event === 'SessionStart') {
     if (!prototypes(cwd)) return;
     const skill = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../skills/prototype/SKILL.md'), 'utf8');
