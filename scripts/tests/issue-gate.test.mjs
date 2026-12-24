@@ -31,6 +31,7 @@ else if (a[0] === 'api' && (a[3]?.includes('{body}') || a[3]?.startsWith('.body'
   const body = kind === 'issues' ? s.issueBody : s.bodies?.[/^[0-9]+$/.test(n) ? n : a[3].match('node_id=="(.*?)"|head.ref=="(.*?)"').slice(1).find(Boolean)];
   if (body !== undefined) console.log(kind === 'issues' ? body : JSON.stringify({ body }));
 }
+else if (a[0] === 'api' && a[1].endsWith('/labels')) require('fs').appendFileSync(${JSON.stringify(log)}, a.join(' ') + '\\n');
 else if (a[0] === 'api' && /pulls/.test(a[1])) s.open ? console.log(JSON.stringify(s.open)) : process.exit(1);
 else if (a[0] === 'api' && a[1].includes('labels=line:stopped')) s.lineFails ? process.exit(1) : console.log((s.stopped ?? []).join('\\n'));
 else if (a[0] === 'api' && a.some(arg => /\\/comments/.test(arg))) console.log((s.comments?.[a.join(' ').match(/issues\\/(\\d+)/)[1]] ?? []).join('\\n'));
@@ -42,9 +43,10 @@ else console.log(JSON.stringify({ projectItems: s.items }));
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   const hook = (tool_name, tool_input) => spawnSync('node', [GATE], { cwd: repo, env, input: JSON.stringify({ tool_name, tool_input, cwd: repo }), encoding: 'utf8' });
   const start = n => spawnSync('node', [GATE, 'start', n], { cwd: repo, env, encoding: 'utf8' });
+  const park = () => spawnSync('node', [GATE, 'park'], { cwd: repo, env, encoding: 'utf8' });
   const edit = (path = 'a.txt') => hook('Edit', { file_path: join(repo, path) }).status;
   const pr = command => hook('Bash', { command }).status;
-  return { repo, git, hook, start, edit, pr, log: () => readFileSync(log, 'utf8') };
+  return { repo, git, hook, start, park, edit, pr, log: () => readFileSync(log, 'utf8') };
 }
 
 test('an edit on a branch with no issue is refused; `start` records the issue, moves its card and lets it through', t => {
@@ -55,6 +57,20 @@ test('an edit on a branch with no issue is refused; `start` records the issue, m
   assert.equal(s.git('config', 'branch.work.issue'), '12');
   assert.match(s.log(), /item-add 7 --owner o[^]*item-edit 7 .*--value In progress/);
   assert.equal(s.edit(), 0);
+});
+
+test('an unfinished prototype goes back to To do; a finished or dropped one and other work stay where they are', t => {
+  const parked = (branch, state) => {
+    const s = scratch(t, state); s.git('checkout', '-q', '-b', branch); s.git('config', `branch.${branch}.issue`, '3');
+    s.park(); return s.log();
+  };
+  assert.match(parked('proto/watch', { labels: ['prototype'] }), /item-edit 7 .*--value Todo\n$/);
+  assert.equal(parked('proto/watch', { labels: ['prototype'], state: 'closed' }), '');
+  assert.equal(parked('proto/watch', { labels: [] }), '');
+  assert.equal(parked('feat/x', { labels: ['prototype'] }), '');
+  const s = scratch(t); s.git('checkout', '-q', '-b', 'proto/new');
+  assert.equal(s.start('3').status, 0);
+  assert.match(s.log(), /issues\/3\/labels -f labels\[\]=prototype/);
 });
 
 test('a closed issue starts nothing', t => {

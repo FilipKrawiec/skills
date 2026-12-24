@@ -5,7 +5,9 @@
 //   issue-gate.mjs proof               exit 2 when the PR body on stdin lacks the proof `require_proof` asks for, for a script that marks PRs ready
 //   issue-gate.mjs start <N>           checks issue N is open and has no PR on another branch, puts its card In progress, records it
 //                                      for the branch and names the PRs handed back for someone to finish first; while an open issue has the
-//                                      label `line:stopped` (a red default branch), only that issue, a `type:bug`, a prototype or work under way starts
+//                                      label `line:stopped` (a red default branch), only that issue, a `type:bug`, a prototype or work under way starts;
+//                                      on a `proto/` branch it labels the issue `prototype`
+//   issue-gate.mjs park                puts the card of this `proto/` branch's issue back to To do while that is open and labelled `prototype`
 // The marker file may set the project's limits, one per line, each off when absent:
 //   max_open_prs=<n>        `start` refuses while n other PRs are open, except for a `type:bug` issue and on a `proto/` branch; those that wait for the owner don't count
 //   max_changed_lines=<n>   a PR changing more lines is refused, unless its body has a line `Size: <why it can't be split>`
@@ -72,8 +74,8 @@ function start(number) {
   if (feature) checkOpenPullRequests(root, others);
   run('git', ['config', `branch.${branch}.issue`, number], cwd);
   const found = issue && board(cwd);
-  const card = found && ['item-add', 'item-edit'].every(verb => attempt('gh', ['project', verb, found[0], '--owner', found[1],
-    '--url', issue.url, ...(verb === 'item-edit' ? ['--field', 'Status', '--value', 'In progress'] : [])], cwd) !== null);
+  const card = found && attempt('gh', ['project', 'item-add', found[0], '--owner', found[1], '--url', issue.url], cwd) !== null && moveCard(found, issue.url, 'In progress', cwd);
+  if (issue && prototype && !issue.labels.includes('prototype')) attempt('gh', ['api', `repos/{owner}/{repo}/issues/${number}/labels`, '-f', 'labels[]=prototype'], cwd);
   console.log(`${branch}: issue #${number}${card ? ', card In progress' : ''}`);
   const lines = root && !prototype && limit(root, 'max_changed_lines');
   if (lines) console.log(`Plan its PR under ${lines} changed lines, tests and generated files included; if it would pass that, split the issue now (\`spec\`).`);
@@ -85,6 +87,21 @@ function start(number) {
   }
   if (!issue) console.error(`issue-gate: gh could not read #${number}; check the issue and its card yourself.`);
   else if (found === null || (found && !card)) console.error(`issue-gate: the card of #${number} was not moved; add it to the board yourself.`);
+}
+
+const moveCard = ([number, owner], url, column, cwd) => attempt('gh', ['project', 'item-edit', number, '--owner', owner, '--url', url, '--field', 'Status', '--value', column], cwd) !== null;
+
+// A prototype that ends with neither a follow-up nor a drop waits in To do, not in In progress with nobody on it.
+function park() {
+  const cwd = process.cwd(), branch = attempt('git', ['symbolic-ref', '--short', '-q', 'HEAD'], cwd);
+  const number = branch?.startsWith('proto/') && attempt('git', ['config', `branch.${branch}.issue`], cwd);
+  const out = number && attempt('gh', ['api', `repos/{owner}/{repo}/issues/${number}`, '--jq', '{state,url:.html_url,labels:[.labels[].name]}'], cwd);
+  const issue = out ? JSON.parse(out) : null;
+  if (issue?.state !== 'open' || !issue.labels.includes('prototype')) return;
+  const found = board(cwd);
+  if (found === '') return;
+  if (found && ['Todo', 'To do'].some(column => moveCard(found, issue.url, column, cwd))) console.log(`${branch}: issue #${number}, card To do`);
+  else console.error(`issue-gate: the card of #${number} was not moved; put it in To do yourself.`);
 }
 
 // The open PRs; none where `gh` can't tell.
@@ -409,6 +426,7 @@ function hook({ tool_name: tool, tool_input: input = {}, cwd = process.cwd() }) 
 
 try {
   if (process.argv[2] === 'start') start(process.argv[3]);
+  else if (process.argv[2] === 'park') park();
   else if (process.argv[2] === 'proof-form') { const root = gatedRoot(process.cwd()); if (root && limit(root, 'require_proof')) console.log(FORM); }
   else if (process.argv[2] === 'proof') checkProof(process.cwd(), { body: readFileSync(0, 'utf8') });
   else hook(JSON.parse(readFileSync(0, 'utf8')));

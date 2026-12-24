@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { check } from '../../plugins/common/workflow/hooks/prototype.mjs';
@@ -74,6 +74,20 @@ test('after a compaction a prototype hears its rules again in the skill\'s words
   assert.equal(said.status, 0);
   assert.match(said.stdout, /Only what was asked[^]*No tests and no checks, of any kind/);
   assert.equal(scratch(t, 'work').send(compact).stdout, '');
+});
+
+test('a session that ends on a prototype puts its card back, and any other branch asks GitHub nothing', async t => {
+  const asked = async branch => {
+    const s = scratch(t, branch), log = join(s.dir, 'log');
+    writeFileSync(join(s.dir, 'gh'), `#!/bin/sh\necho asked >> "${log}"\n`, { mode: 0o755 });
+    execFileSync('git', ['config', `branch.${branch}.issue`, '3'], { cwd: s.dir });
+    const path = process.env.PATH; process.env.PATH = `${s.dir}:${path}`;
+    s.send({ hook_event_name: 'SessionEnd' }); process.env.PATH = path;
+    for (let i = 0; i < (branch.startsWith('proto/') ? 100 : 10) && !existsSync(log); i++) await new Promise(done => setTimeout(done, 50));
+    return existsSync(log);
+  };
+  assert.equal(await asked('proto/home'), true);
+  assert.equal(await asked('work'), false);
 });
 
 test('input it cannot read blocks nothing', () => {

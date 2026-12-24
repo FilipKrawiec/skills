@@ -15,6 +15,11 @@
         "matcher": "compact|resume",
         "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/prototype.mjs\"" }]
       }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/prototype.mjs\"" }]
+      }
     ]
   }
 }
