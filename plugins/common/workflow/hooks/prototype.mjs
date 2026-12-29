@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Holds the `prototype` skill's "no tests and no checks" on a `proto/<slug>` branch, where a rule only read wears off in a long session.
 //   PreToolUse Bash                exit 2 refuses a command that runs tests or a check, unless OWNER_ASKED=1 stands before it
-//   SessionStart compact, resume   prints the skill's Iterate rules again, in their own words
+//   SessionStart compact, resume   prints the skill's Iterate rules again, in their own words, and on `proto/live-<slug>` those of a live session
 //   SessionEnd                     puts an unfinished prototype's card back to To do (`issue-gate.mjs park`)
 // A project adds its own checks in `.agents/prototype-checks`, one command per line as it is typed (`just quick`); `#` starts a comment.
 import { execFileSync, spawn } from 'node:child_process';
@@ -73,8 +73,9 @@ function main({ hook_event_name: event, tool_input: input = {}, cwd = process.cw
   }
   if (event === 'SessionStart') {
     if (!prototypes(cwd)) return;
+    const live = git(cwd, 'symbolic-ref', '--short', '-q', 'HEAD').startsWith('proto/live-');
     const skill = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../skills/prototype/SKILL.md'), 'utf8');
-    console.log(`This branch is a prototype. Its rules, from the \`prototype\` skill, win over a summary that words them otherwise:\n\n${skill.match(/## 2\. Iterate\n\n([^]*?)\n\*\*Exit gate/)[1]}`);
+    console.log(`This branch is a ${live ? 'live session' : 'prototype'}. Its rules, from the \`prototype\` skill, win over a summary that words them otherwise:\n\n${skill.match(/## 2\. Iterate\n\n([^]*?)\n\*\*Exit gate/)[1]}${live ? skill.match(/## 4\. Live session\n([^]*?)\nReport a/)[1] : ''}`);
     return;
   }
   const command = input.command ?? '';

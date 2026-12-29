@@ -73,6 +73,8 @@ test('after a compaction a prototype hears its rules again in the skill\'s words
   const said = scratch(t, 'proto/home').send(compact);
   assert.equal(said.status, 0);
   assert.match(said.stdout, /Only what was asked[^]*No tests and no checks, of any kind/);
+  assert.doesNotMatch(said.stdout, /The owner ends it/);
+  assert.match(scratch(t, 'proto/live-dial').send(compact).stdout, /is a live session[^]*No tests and no checks, of any kind[^]*The owner ends it/);
   assert.equal(scratch(t, 'work').send(compact).stdout, '');
 });
 

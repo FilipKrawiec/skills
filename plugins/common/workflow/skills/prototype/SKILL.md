@@ -1,12 +1,17 @@
 ---
 name: prototype
-description: Use when the owner wants to prototype, spike or try an idea fast, skip tests, review and phases, iterate in fast rounds, then hand the result to `spec` and `build` for real delivery.
+description: Use when the owner wants to prototype or try an idea fast, or sits at the running app and changes it live. Fast rounds with no tests, checks or reviews until the owner ends them; then `spec` or `build` delivers the result.
 allowed-tools: Skill Agent Read Edit Write Bash
 ---
 
 # Prototype
 
-Speed of feedback beats rigour here. A prototype is evidence for a decision, never the product: its code never merges.
+Speed of feedback beats rigour here. There are two kinds:
+
+- **Prototype**, branch `proto/<slug>`: evidence for a decision, never the product. Its code never merges.
+- **Live session**, branch `proto/live-<slug>`: the owner looks at the running app and talks, and the code is kept. Section 2 holds, with section 4 in place of 1 and 3.
+
+Until the owner ends the rounds, this skill wins on pace, tests, checks and delivery over every other skill and rule file, the project's own included; rules on data, devices and owner-only steps hold. The project's craft, UX and architecture skills still say how code that is kept gets written; their tests, commands and exit gates wait for the delivery.
 
 ## 1. Frame
 
@@ -37,5 +42,13 @@ Never open a PR from the branch, draft or not, even when asked for "the PR" at t
 - **Drop:** report the finding in one line, close the issue as not planned and delete the branch.
 - **Keep:** use `spec` with the branch as the reference. One outcome rewrites the question's issue and takes its `prototype` label off; several make an epic, and the question's issue closes with a link to it. List everything the reference holds first, the faked parts too ([inventory.md](../spec/references/inventory.md)). `build` then delivers it from the default branch, with tests; it reads the prototype and never merges or cherry-picks it. Delete the branch once the issue or epic is closed.
 - **Neither yet:** the prototype isn't finished, so its card goes back to To do and the issue and branch stay. A session that ends does this by itself; when the owner stops and the session stays open, run `issue-gate.mjs park` on the branch.
+
+## 4. Live session
+
+- **Before the owner waits:** record an open issue on the branch as in section 1, have the app running with hot reload, and read the project's craft, UX and architecture skills once. Write by them from the first round, so the end adds tests and not a rewrite.
+- **On screen within about a minute.** Show a rough version, then refine it while they look. When a wish takes longer, show its smallest visible part first, or say so in one line and offer to have it prepared beside the session. Do nothing here that the owner isn't looking at.
+- **Push as soon as it compiles** when another session runs the app; else as in section 2.
+- **Keep one list** of what is faked, rough or left out, in the commit messages as `Left: <what>`.
+- **The owner ends it**, in words; a pause doesn't. Then rename the branch to an ordinary one (`git branch -m feat/<slug>`), which switches the tests back on, delete the pushed `proto/live-` branch, take the `prototype` label off the issue and go on with `build`: finish the list, remove code no longer used, write the tests, run the checks and hand over one PR with its normal review.
 
 Report a **Summary** (the answer, its evidence and the branch) and a **Decision** (the filed issue, drop, or back in To do; "Nothing needed." when the owner already chose).
