@@ -10,6 +10,7 @@ Goal: one issue becomes one finished PR, each criterion working in the product a
 
 ## 1. Start
 
+- While the owner changes the running app live (`prototype`), nothing here applies yet. It starts when they end the session, and the tests are written then.
 - Every change has an open issue first (`spec`); where the project has an issue gate, record it with the command the gate prints.
 - Unless the loop gave you the issue: one whose card is In progress or Review belongs to someone else; otherwise move its card to In progress before the first edit.
 - One issue per session: every step rereads the whole conversation, so the next issue starts in a fresh one.
