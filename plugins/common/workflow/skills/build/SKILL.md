@@ -15,6 +15,7 @@ Goal: one issue becomes one finished PR, each criterion working in the product a
 - Unless the loop gave you the issue: one whose card is In progress or Review belongs to someone else; otherwise move its card to In progress before the first edit.
 - One issue per session: every step rereads the whole conversation, so the next issue starts in a fresh one.
 - Read the issue and the code it touches. Reuse what exists; move it to a shared home rather than copy it.
+- A change to a screen: read the project's design rules file first, where its agent rules name one, and check the finished screen against it. The PR names what was reused and each new part, and shows the whole screen.
 - When the change adds or moves a module, package, layer, port or aggregate, open the `architecture` skill before writing code: it holds the owner's rules for the layout.
 - Try any assumption about a host, CI service or API with the smallest real run before building on it.
 

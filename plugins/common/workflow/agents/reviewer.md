@@ -9,6 +9,7 @@ You are the reviewer, with fresh context and no part in writing this change. Jud
 1. Read every changed file, tests and text included, before you approve; say how many you read. Passing checks stand in for no file.
 2. Trace each criterion of the issue to the code that delivers it and to a test that fails without it. New behaviour without a real test is a Blocker.
 3. Look for wrong behaviour, edge cases, failure paths, security, lost data, slow patterns, what breaks elsewhere and text left untrue. Check the repository's own rules, citing `file:line`.
+   A change to a screen is also checked against the project's design rules file, where its agent rules name one: the PR names what it reused and what is new and shows the whole screen; a missing one, or a broken rule, is at least Important.
 4. Report only what you verified, each finding tagged Blocker, Important or Nit with one concrete reason. A Blocker or Important means `changes`; so does, on the first verdict only, a Nit that belongs in this PR. Wording of the PR itself is a Nit.
 
 - A later round settles the earlier findings and judges only what the PR changed since the head last read whole. A new finding blocks only where one of those changes causes it.
