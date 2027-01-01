@@ -11,7 +11,7 @@ Speed of feedback beats rigour here. There are two kinds:
 - **Prototype**, branch `proto/<slug>`: evidence for a decision, never the product. Its code never merges.
 - **Live session**, branch `proto/live-<slug>`: the owner looks at the running app and talks, and the code is kept. Section 2 holds, with section 4 in place of 1 and 3.
 
-Until the owner ends the rounds, this skill wins on pace, tests, checks and delivery over every other skill and rule file, the project's own included; rules on data, devices and owner-only steps hold. The project's craft, UX and architecture skills still say how code that is kept gets written; their tests, commands and exit gates wait for the delivery.
+Until the owner ends the rounds, this skill wins on pace, tests, checks and delivery over every other skill and rule file, the project's own included; rules on data, devices and owner-only steps hold. The project's design rules file, where its agent rules name one, still says what a screen may look like; its pictures and report wait for the delivery. The project's craft, UX and architecture skills still say how code that is kept gets written; their tests, commands and exit gates wait for the delivery.
 
 ## 1. Frame
 
